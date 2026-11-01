@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Sun, Zap, Battery, BatteryCharging, Shield, Gauge, Calendar,
   ChevronDown, ArrowLeft, RefreshCw, Activity, DollarSign, TrendingUp, Cpu, Settings,
@@ -9,7 +9,7 @@ import api, { monitoringService, authService } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import StationSettingsModal from '../components/StationSettingsModal';
-import RemoteConfigModal from '../components/RemoteConfigModal';
+import InverterSettingsModal from '../components/InverterSettingsModal';
 
 export default function Dashboard({ initialStationId, initialDeviceId, initialFleetConfig, onNavigate }) {
   const { user } = useAuth();
@@ -17,6 +17,13 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
   const [isProjectSettingsOpen, setIsProjectSettingsOpen] = useState(false);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [fleetConfig, setFleetConfig] = useState(initialFleetConfig || null);
+  // Danh sách máy THẬT trong cụm (SN hoặc deviceId) — dùng để đọc và cộng số liệu từng máy
+  const fleetIds = fleetConfig?.isFleet
+    ? Array.from(new Set((fleetConfig.clusterType === '3PHASE'
+        ? Object.values(fleetConfig.phases || {})
+        : (fleetConfig.parallelSns || [])).filter(Boolean).map(String)))
+    : [];
+  const fleetKey = fleetIds.join(',');
   
   // Bộ lọc thời gian: DAY (Ngày) | MONTH (Tháng) | YEAR (Năm) - Mặc định là ngày hôm nay (Today)
   const getTodayDateString = () => {
@@ -52,13 +59,22 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
   });
 
   // Thông tin trạm & thiết bị động từ Cloud
+  // Quyền trên trạm đang xem (server trả về): người dùng cuối "Chỉ xem" thì ẩn các nút cài đặt
+  const [access, setAccess] = useState(null);
+  const canConfig = access ? access.canConfig !== false : Number(user?.userType || 3) !== 3;
   const [deviceInfo, setDeviceInfo] = useState({
-    stationId: initialStationId || '454586755050340353',
-    stationName: 'sungoPlant',
-    deviceName: 'sungo',
-    serialNumber: '3528214760-1',
-    dtuCode: '35282147608648059097'
+    stationId: initialStationId || '',
+    deviceId: initialDeviceId || '',
+    stationName: '',
+    deviceName: '',
+    serialNumber: '',
+    dtuCode: '',
+    isOnline: false
   });
+  // Chống "phản hồi về trễ": mỗi lần gọi có số thứ tự, chỉ áp dụng phản hồi mới nhất.
+  // Trước đây đổi trạm xong, phản hồi cũ của trạm trước về sau sẽ ghi đè => hiện nhầm số trạm khác.
+  const flowSeqRef = useRef(0);
+  const statsSeqRef = useRef(0);
 
   const [userStations, setUserStations] = useState([]);
   const [selectedStationId, setSelectedStationId] = useState(initialStationId || '');
@@ -87,7 +103,9 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
     loadPower: 0,
     loadCurrent: 0,
     temperature: 38.9,
-    tempF: 102
+    tempF: 102,
+    todayEnergyKwh: 0,
+    totalEnergyKwh: 0
   });
 
   // Thống kê năng lượng ĐỒNG BỘ 100% TỪ CLOUD
@@ -118,7 +136,9 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
     const initDefaultStation = async () => {
       try {
         const res = await api.get('/stations');
-        const list = res?.data || (Array.isArray(res) ? res : []);
+        const list = Array.isArray(res) 
+          ? res 
+          : (res?.stations || res?.data?.stations || res?.data || []);
         if (Array.isArray(list) && list.length > 0) {
           setUserStations(list);
           if (!initialStationId && !selectedStationId && !fleetConfig) {
@@ -127,6 +147,7 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
             setSelectedStationId(firstStation.stationId);
             setDeviceInfo({
               stationId: firstStation.stationId,
+              deviceId: firstDev?.deviceId || '',
               stationName: firstStation.stationName,
               deviceName: firstDev?.deviceName || 'sungo',
               serialNumber: firstDev?.serialNumber || '3528214760-1',
@@ -151,12 +172,17 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
     }).catch(() => null);
 
     fetchLiveFlow(targetId);
-    const interval = setInterval(() => {
+    const flowInterval = setInterval(() => {
       fetchLiveFlow(targetId);
+    }, 5000); // 5 giây / lần cập nhật trạng thái và số liệu từ máy chủ hãng
+    const clockInterval = setInterval(() => {
       setLiveClock(new Date().toLocaleTimeString('vi-VN'));
     }, 1000);
-    return () => clearInterval(interval);
-  }, [selectedStationId, initialStationId, user?.account]);
+    return () => {
+      clearInterval(flowInterval);
+      clearInterval(clockInterval);
+    };
+  }, [selectedStationId, initialStationId, user?.account, fleetKey]);
 
   // 2. Tự động truy vấn Thống Kê Năng Lượng & Biểu Đồ từ Cloud khi đổi Ngày / Tháng / Năm / Trạm
   useEffect(() => {
@@ -165,117 +191,172 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
     else if (timeScope === 'YEAR') targetTime = selectedYear;
 
     fetchEnergyStats(timeScope, targetTime, selectedStationId || initialStationId);
-  }, [timeScope, selectedDay, selectedMonth, selectedYear, selectedStationId, initialStationId]);
+  }, [timeScope, selectedDay, selectedMonth, selectedYear, selectedStationId, initialStationId, fleetKey]);
 
   const fetchLiveFlow = async (stId) => {
+    const seq = ++flowSeqRef.current;
     try {
-      const url = stId ? `/stations/energy/flow?stationId=${stId}&_t=${Date.now()}` : `/stations/energy/flow?_t=${Date.now()}`;
+      const fleetQuery = fleetIds.length > 0 ? `&deviceIds=${encodeURIComponent(fleetIds.join(','))}` : '';
+      const url = stId ? `/stations/energy/flow?stationId=${stId}${fleetQuery}&_t=${Date.now()}` : `/stations/energy/flow?_t=${Date.now()}${fleetQuery}`;
       const res = await api.get(url);
+      if (seq !== flowSeqRef.current) return; // đã có yêu cầu mới hơn -> bỏ phản hồi cũ
       const d = res?.data?.data || res?.data || res;
       if (d) {
+        // Giữ nguyên null (= không có dữ liệu) để giao diện hiện "--", không thay bằng số mặc định
+        const v = (x) => (x === undefined ? null : x);
         setFlowData({
-          pvPower: d.pvPower !== undefined ? d.pvPower : 0,
-          pv1Power: d.pv1Power !== undefined ? d.pv1Power : 0,
-          pv2Power: d.pv2Power !== undefined ? d.pv2Power : 0,
-          pv1Voltage: d.pv1Voltage !== undefined ? d.pv1Voltage : 0,
-          pv1Current: d.pv1Current !== undefined ? d.pv1Current : 0,
-          pv2Voltage: d.pv2Voltage !== undefined ? d.pv2Voltage : 0,
-          pv2Current: d.pv2Current !== undefined ? d.pv2Current : 0,
-          gridPower: d.gridPower !== undefined ? d.gridPower : 0,
-          gridVoltage: d.gridVoltage || 229.0,
-          gridFreq: d.gridFreq || 50.0,
-          gridCurrent: d.gridCurrent !== undefined ? d.gridCurrent : 0,
-          batteryPower: d.batteryPower !== undefined ? d.batteryPower : 0,
-          batterySoc: d.batterySoc !== undefined ? d.batterySoc : 100,
-          batteryVoltage: d.batteryVoltage || 51.9,
-          batteryCurrent: d.batteryCurrent !== undefined ? d.batteryCurrent : 0,
-          batteryTemp: d.batteryTemp || 35,
-          backupPower: d.backupPower !== undefined ? d.backupPower : 0,
-          backupVoltage: d.backupVoltage || 228.5,
-          backupCurrent: d.backupCurrent !== undefined ? d.backupCurrent : 0,
-          loadPower: d.loadPower !== undefined ? d.loadPower : 0,
-          loadCurrent: d.loadCurrent !== undefined ? d.loadCurrent : 0,
-          temperature: d.temperature || 38.9,
-          tempF: d.tempF || 102
+          pvPower: v(d.pvPower),
+          pv1Power: v(d.pv1Power),
+          pv2Power: v(d.pv2Power),
+          pv1Voltage: v(d.pv1Voltage),
+          pv1Current: v(d.pv1Current),
+          pv2Voltage: v(d.pv2Voltage),
+          pv2Current: v(d.pv2Current),
+          gridPower: v(d.gridPower),
+          gridVoltage: v(d.gridVoltage),
+          gridFreq: v(d.gridFreq),
+          gridCurrent: v(d.gridCurrent),
+          batteryPower: v(d.batteryPower),
+          batterySoc: v(d.batterySoc),
+          batteryVoltage: v(d.batteryVoltage),
+          batteryCurrent: v(d.batteryCurrent),
+          batteryTemp: v(d.batteryTemp),
+          backupPower: v(d.backupPower),
+          backupVoltage: v(d.backupVoltage),
+          backupCurrent: v(d.backupCurrent),
+          loadPower: v(d.loadPower),
+          loadCurrent: v(d.loadCurrent),
+          temperature: v(d.temperature),
+          tempF: v(d.tempF),
+          todayEnergyKwh: v(d.todayEnergyKwh),
+          totalEnergyKwh: v(d.totalEnergyKwh),
+          lastSync: v(d.lastSync),
+          reportingCount: d.isFleet ? v(d.reportingCount) : null,
+          isStale: Boolean(d.isStale)
         });
 
-        const stInfo = d.stationInfo || d;
-        const sn = d.serialNumber || stInfo.serialNumber || '3528214760-1';
-        const dName = d.deviceName || stInfo.deviceName || 'sungo';
-        const sName = d.stationName || stInfo.stationName || 'sungoPlant';
-        const sId = d.stationId || stInfo.stationId || '454586755050340353';
-        const dtu = d.dtuCode || stInfo.dtuCode || '35282147608648059097';
-
+        setAccess(d.access || null);
         setDeviceInfo({
-          stationId: sId,
-          stationName: sName,
-          deviceName: dName,
-          serialNumber: sn,
-          dtuCode: dtu
+          stationId: d.stationId || stId || '',
+          deviceId: d.deviceId || '',
+          stationName: d.stationName || '',
+          deviceName: d.deviceName || '',
+          serialNumber: d.serialNumber || '',
+          dtuCode: d.dtuCode || '',
+          isOnline: d.isOnline === true
         });
         if (d.allUserStations && Array.isArray(d.allUserStations)) {
           setUserStations(d.allUserStations);
         }
       }
     } catch (e) {
+      if (seq !== flowSeqRef.current) return;
       console.warn('Lỗi đọc luồng viễn trắc:', e.message);
+      // Không giữ số cũ như thể đang trực tuyến
+      setDeviceInfo(prev => ({ ...prev, isOnline: false }));
+      setFlowData(prev => ({ ...prev, isStale: true }));
     }
   };
 
   const fetchEnergyStats = async (scope, time, stId) => {
+    const seq = ++statsSeqRef.current;
     try {
       setLoadingStats(true);
-      const url = `/stations/energy/history?scope=${scope}&time=${time}${stId ? `&stationId=${stId}` : ''}`;
-      const res = await api.get(url);
-      const d = res?.data?.data || res?.data || res;
-      if (d) {
-        const summary = d.summary || d;
-        setEnergyStats({
-          pvEnergy: parseFloat(summary.pvEnergy || 0),
-          loadEnergy: parseFloat(summary.loadEnergy || 0),
-          chargeEnergy: parseFloat(summary.chargeEnergy || 0),
-          dischargeEnergy: parseFloat(summary.dischargeEnergy || 0),
-          sellEnergy: parseFloat(summary.sellEnergy || 0),
-          buyEnergy: parseFloat(summary.buyEnergy || 0)
-        });
-
-        if (d.chartData && d.chartData.length > 0) {
-          setChartData(d.chartData);
+      let d;
+      if (fleetIds.length > 0) {
+        // Cụm: lấy thống kê từng máy rồi cộng (null-aware), SOC lấy trung bình
+        const parts = await Promise.all(fleetIds.map(id =>
+          api.get(`/stations/energy/history?scope=${scope}&time=${time}&stationId=${encodeURIComponent(id)}`)
+            .then(r => r?.data?.data || r?.data || r).catch(() => null)));
+        if (seq !== statsSeqRef.current) return;
+        const ok = parts.filter(Boolean);
+        const addN = (a, b) => (b === null || b === undefined || Number.isNaN(parseFloat(b)) ? a : (a === null ? 0 : a) + parseFloat(b));
+        const summary = {};
+        for (const k of ['pvEnergy', 'loadEnergy', 'chargeEnergy', 'dischargeEnergy', 'sellEnergy', 'buyEnergy']) {
+          summary[k] = ok.reduce((acc, p) => addN(acc, p?.summary?.[k]), null);
         }
+        const longest = ok.reduce((m, p) => (Array.isArray(p?.chartData) && p.chartData.length > m.length ? p.chartData : m), []);
+        const chart = longest.map((row, idx) => {
+          const out = { ...row };
+          for (const k of ['pv', 'load', 'chg', 'dis', 'backup', 'grid', 'sell', 'buy']) {
+            out[k] = ok.reduce((acc, p) => addN(acc, p?.chartData?.[idx]?.[k]), null);
+          }
+          const socs = ok.map(p => p?.chartData?.[idx]?.soc).filter(v => typeof v === 'number');
+          out.soc = socs.length ? Math.round(socs.reduce((a, b) => a + b, 0) / socs.length) : null;
+          return out;
+        });
+        d = { summary, chartData: chart };
+      } else {
+        const url = `/stations/energy/history?scope=${scope}&time=${time}${stId ? `&stationId=${stId}` : ''}`;
+        const res = await api.get(url);
+        if (seq !== statsSeqRef.current) return;
+        d = res?.data?.data || res?.data || res;
       }
+      const summary = d?.summary || {};
+      const num = (x) => (x === null || x === undefined || Number.isNaN(parseFloat(x)) ? null : parseFloat(x));
+      setEnergyStats({
+        pvEnergy: num(summary.pvEnergy),
+        loadEnergy: num(summary.loadEnergy),
+        chargeEnergy: num(summary.chargeEnergy),
+        dischargeEnergy: num(summary.dischargeEnergy),
+        sellEnergy: num(summary.sellEnergy),
+        buyEnergy: num(summary.buyEnergy)
+      });
+      // Luôn thay đồ thị (kể cả rỗng) — trước đây giữ đồ thị của ngày/trạm trước khi kỳ mới không có dữ liệu
+      setChartData(Array.isArray(d?.chartData) ? d.chartData : []);
     } catch (e) {
+      if (seq !== statsSeqRef.current) return;
       console.warn('Lỗi tải thống kê năng lượng:', e.message);
+      setEnergyStats({ pvEnergy: null, loadEnergy: null, chargeEnergy: null, dischargeEnergy: null, sellEnergy: null, buyEnergy: null });
+      setChartData([]);
     } finally {
-      setLoadingStats(false);
+      if (seq === statsSeqRef.current) setLoadingStats(false);
     }
   };
 
   // Tính toán hệ số gộp khi ở chế độ Cụm Gộp
   const isFleet = Boolean(fleetConfig?.isFleet);
-  const multiplier = isFleet ? (fleetConfig.deviceCount || 3) : 1;
+  // Cụm gộp: server đọc TỪNG máy rồi cộng (không nhân số liệu 1 máy × N) => hệ số luôn = 1
+  const multiplier = 1;
+  const fleetMemberCount = isFleet ? fleetIds.length : 1;
 
-  const effectivePvPower = Math.round((flowData.pvPower || 0) * multiplier);
-  const effectiveLoadPower = Math.round((flowData.loadPower || 0) * multiplier);
-  const effectiveGridPower = Math.round((flowData.gridPower || 0) * multiplier);
-  const effectiveBackupPower = Math.round((flowData.backupPower || 0) * multiplier);
-  const effectiveBatteryPower = Math.round((flowData.batteryPower || 0) * multiplier);
+  // null = không có dữ liệu => giữ null để giao diện hiện "--" (không hiện 0 giả)
+  const rnd = (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? null : Math.round(Number(v)));
+  const effectivePvPower = rnd(flowData.pvPower);
+  const rawBackupPower = rnd(flowData.backupPower);
+  // Hiệu chuẩn Tải Dự Phòng: Trừ 34W hao phí rỗng của biến áp nội bộ EPS. Nếu <= 5W thì về 0W
+  const adjustedBackupPower = rawBackupPower !== null ? Math.max(0, rawBackupPower - 34) : null;
+  const effectiveBackupPower = adjustedBackupPower !== null ? (adjustedBackupPower <= 5 ? 0 : adjustedBackupPower) : null;
 
-  const effectivePvEnergy = (Number(energyStats.pvEnergy || 0) * multiplier).toFixed(2);
-  const effectiveLoadEnergy = (Number(energyStats.loadEnergy || 0) * multiplier).toFixed(2);
-  const effectiveChargeEnergy = (Number(energyStats.chargeEnergy || 0) * multiplier).toFixed(2);
-  const effectiveDischargeEnergy = (Number(energyStats.dischargeEnergy || 0) * multiplier).toFixed(2);
-  const effectiveSellEnergy = (Number(energyStats.sellEnergy || 0) * multiplier).toFixed(2);
-  const effectiveBuyEnergy = (Number(energyStats.buyEnergy || 0) * multiplier).toFixed(2);
+  const rawLoadPower = rnd(flowData.loadPower);
+  // Trừ tải dự phòng khỏi tải hòa lưới (nếu có) để tách bạch tải EPS và tải lưới, không cộng trùng
+  const effectiveLoadPower = rawLoadPower !== null ? Math.max(0, rawLoadPower - (effectiveBackupPower || 0)) : null;
+
+  const effectiveGridPower = rnd(flowData.gridPower);
+  const effectiveBatteryPower = rnd(flowData.batteryPower);
+
+  // null = Cloud không có số liệu cho đại lượng này -> hiển thị "--" (không hiển thị 0 giả)
+  const fmtEnergy = (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? '--' : (Number(v) * multiplier).toFixed(2));
+  const rawPvEnergy = energyStats.pvEnergy !== null && energyStats.pvEnergy !== undefined
+    ? energyStats.pvEnergy
+    : (timeScope === 'DAY' && selectedDay === getTodayDateString() ? flowData.todayEnergyKwh : null);
+  const effectivePvEnergy = fmtEnergy(rawPvEnergy);
+  const effectiveLoadEnergy = fmtEnergy(energyStats.loadEnergy);
+  const effectiveChargeEnergy = fmtEnergy(energyStats.chargeEnergy);
+  const effectiveDischargeEnergy = fmtEnergy(energyStats.dischargeEnergy);
+  const effectiveSellEnergy = fmtEnergy(energyStats.sellEnergy);
+  const effectiveBuyEnergy = fmtEnergy(energyStats.buyEnergy);
 
   // Scaled chart data khi gộp
+  const r1 = (v) => (v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(Number(v).toFixed(1)));
   const effectiveChartData = chartData.map(item => ({
     ...item,
-    pv: Number((item.pv * multiplier).toFixed(1)),
-    load: Number((item.load * multiplier).toFixed(1)),
-    backup: Number((item.backup * multiplier).toFixed(1)),
-    chg: Number((item.chg * multiplier).toFixed(1)),
-    dis: Number((item.dis * multiplier).toFixed(1)),
-    grid: Number((item.grid * multiplier).toFixed(1))
+    pv: r1(item.pv),
+    load: r1(item.load),
+    backup: r1(item.backup),
+    chg: r1(item.chg),
+    dis: r1(item.dis),
+    grid: r1(item.grid)
   }));
 
   // Tính toán đỉnh công suất max cho trục Y
@@ -294,6 +375,27 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
       const y = height - (Math.min(maxVal, Math.max(0, val)) / maxVal) * height;
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     }).join(' ');
+  };
+
+  const handleSwitchStation = (stId) => {
+    const st = userStations.find(s => String(s.stationId) === String(stId));
+    if (st) {
+      setFleetConfig(null);
+      setSelectedStationId(st.stationId);
+      const dev = st.devices?.[0];
+      // Xóa số liệu trạm cũ ngay khi đổi trạm, tránh hiển thị lẫn trong lúc chờ dữ liệu mới
+      flowSeqRef.current++;
+      setFlowData(prev => Object.fromEntries(Object.keys(prev).map(k => [k, null])));
+      setDeviceInfo({
+        stationId: st.stationId,
+        deviceId: dev?.deviceId || '',
+        stationName: st.stationName,
+        deviceName: dev?.deviceName || 'Inverter',
+        serialNumber: dev?.serialNumber || '',
+        dtuCode: dev?.dtuCode || '',
+        isOnline: false
+      });
+    }
   };
 
   const currentStationId = selectedStationId || initialStationId || deviceInfo.stationId || 'ST-001';
@@ -318,7 +420,7 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
   }, [currentStationId, deviceInfo.stationId]);
 
   // Ước tính tiền điện tiết kiệm dựa theo đơn giá riêng của trạm này
-  const estimatedSavings = Math.round(Number(effectivePvEnergy) * electricityPrice);
+  const estimatedSavings = effectivePvEnergy === '--' ? 0 : Math.round(Number(effectivePvEnergy) * electricityPrice);
 
   // Tính toán thời tiết và bức xạ thực tế theo múi giờ thời gian thực (Giờ địa phương)
   const getWeatherInfo = () => {
@@ -382,7 +484,7 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
                   {fleetConfig.clusterType === '3PHASE' ? '🌐 ĐANG XEM CỤM GỘP ĐIỆN 3 PHA (L1 - L2 - L3)' : '⚡ ĐANG XEM CỤM GỘP 1 PHA SONG SONG'}
                 </span>
                 <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                  {multiplier}x Inverter
+                  {fleetMemberCount}x Inverter{flowData.reportingCount !== undefined && flowData.reportingCount !== null ? ` • ${flowData.reportingCount} máy có số liệu` : ''}
                 </span>
               </div>
               <p className="text-[11px] text-slate-300 font-mono mt-0.5">
@@ -423,26 +525,54 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
           )}
 
           <div className="flex items-center space-x-1.5">
-            <span className={`font-extrabold ${isDark ? 'text-white' : 'text-slate-900'} text-sm sm:text-base tracking-wide font-mono truncate max-w-[140px] sm:max-w-none`}>
-              {fleetConfig?.stationName || deviceInfo.stationName || deviceInfo.stationId || 'sungoPlant'}
+            {userStations.length > 1 ? (
+              <div className="relative">
+                <select
+                  value={selectedStationId || deviceInfo.stationId}
+                  onChange={(e) => handleSwitchStation(e.target.value)}
+                  className={`font-black ${isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'} text-xs sm:text-sm tracking-wide font-mono border rounded-xl py-1 sm:py-1.5 pl-2.5 sm:pl-3 pr-7 sm:pr-8 cursor-pointer focus:outline-none focus:border-cyan-500 shadow-sm`}
+                >
+                  {userStations.map(s => (
+                    <option key={s.stationId} value={s.stationId}>
+                      🏢 {s.stationName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <span className={`font-extrabold ${isDark ? 'text-white' : 'text-slate-900'} text-sm sm:text-base tracking-wide font-mono truncate max-w-[140px] sm:max-w-none`}>
+                {fleetConfig?.stationName || deviceInfo.stationName || deviceInfo.stationId || 'sungoPlant'}
+              </span>
+            )}
+            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${deviceInfo.isOnline !== false ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'}`}></span>
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded border uppercase shrink-0 ${
+              deviceInfo.isOnline !== false 
+                ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/30' 
+                : 'text-rose-400 bg-rose-500/10 border-rose-500/30'
+            }`}>
+              {deviceInfo.isOnline !== false ? 'ONLINE' : 'OFFLINE'}
             </span>
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center justify-between sm:justify-end gap-1.5 sm:gap-3 text-xs">
+          {!canConfig && (
+            <span className="px-2.5 py-1 rounded-xl border border-slate-500/40 text-slate-400 bg-slate-500/10 font-bold text-[11px]" title="Đại lý cấp quyền chỉ xem cho trạm này">
+              👁 Chỉ xem
+            </span>
+          )}
           {/* Nút Cài Đặt Dự Án Này */}
-          <button
+          {canConfig && <button
             onClick={() => setIsProjectSettingsOpen(true)}
             className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border transition flex items-center gap-1 font-bold text-[11px] sm:text-xs cursor-pointer ${isDark ? 'bg-slate-800 hover:bg-slate-700 text-cyan-300 border-slate-700 hover:border-cyan-500/40' : 'bg-slate-100 hover:bg-slate-200 text-cyan-700 border-slate-200 hover:border-cyan-400'}`}
             title="Cài đặt đơn giá tiền điện, công suất PV và pin lưu trữ riêng của dự án này"
           >
             <Settings className="w-3.5 h-3.5 text-cyan-500" />
             <span>Cài Đặt Dự Án</span>
-          </button>
+          </button>}
 
-          {/* Nút Cấu Hình Inverter (Mở cho tất cả người dùng trong giai đoạn phát triển) */}
-          <button
+          {/* Nút Cấu Hình Inverter — ẩn khi người dùng cuối chỉ có quyền xem */}
+          {canConfig && <button
             onClick={() => setIsConfigOpen(true)}
             className={`px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl border transition flex items-center gap-1 font-bold text-[11px] sm:text-xs cursor-pointer ${
               isDark 
@@ -453,7 +583,7 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
           >
             <Sliders className="w-3.5 h-3.5 text-amber-500" />
             <span>Cài Đặt Inverter</span>
-          </button>
+          </button>}
 
           <span className={`px-2 py-0.5 sm:py-1 rounded-lg border font-mono font-semibold flex items-center gap-1 text-[10px] sm:text-xs max-w-[180px] sm:max-w-none truncate ${isDark ? 'bg-slate-900 border-slate-800 text-cyan-400' : 'bg-slate-100 border-slate-200 text-cyan-700'}`}>
             <Cpu className="w-3 h-3 shrink-0" />
@@ -461,7 +591,10 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
           </span>
 
           <span className={`${isDark ? 'text-slate-400' : 'text-slate-500'} font-medium flex items-center gap-1 text-[10px] sm:text-xs`}>
-            <span className="text-emerald-500 font-mono font-bold">🔴 {liveClock}</span>
+            <span className="text-emerald-400 font-mono font-bold flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+              5s/lần ({liveClock})
+            </span>
           </span>
         </div>
       </div>
@@ -472,29 +605,71 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
         {/* ================= CỘT TRÁI (COL-7): SƠ ĐỒ TOPOLOGY & CẢM BIẾN REALTIME ================= */}
         <div className="lg:col-span-7 space-y-3.5 sm:space-y-4">
           
+          {/* THANH CHỌN TRẠM DÀNH CHO MOBILE */}
+          <div className={`md:hidden flex items-center justify-between gap-2 p-2.5 rounded-2xl border shadow-lg ${isDark ? 'bg-[#0b101e] border-slate-800/90' : 'bg-white border-slate-200'}`}>
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${deviceInfo.isOnline !== false ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'}`}></span>
+              {userStations.length > 1 ? (
+                <select
+                  value={selectedStationId || deviceInfo.stationId}
+                  onChange={(e) => handleSwitchStation(e.target.value)}
+                  className={`w-full font-black text-xs font-mono border rounded-xl py-1.5 px-2.5 cursor-pointer focus:outline-none focus:border-cyan-500 truncate ${isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'}`}
+                >
+                  {userStations.map(s => (
+                    <option key={s.stationId} value={s.stationId}>
+                      {s.stationName}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span className={`font-black text-xs truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                  {fleetConfig?.stationName || deviceInfo.stationName || 'sungoPlant'}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {canConfig ? (
+                <button
+                  onClick={() => setIsConfigOpen(true)}
+                  className="p-1.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/30 text-xs font-bold"
+                  title="Cài đặt Inverter"
+                >
+                  <Sliders className="w-4 h-4" />
+                </button>
+              ) : (
+                <span className="px-2 py-1 rounded-xl border border-slate-500/40 text-slate-400 text-[10px] font-bold" title="Chỉ xem">👁</span>
+              )}
+              <span className={`text-[11px] font-mono font-bold px-2 py-1 rounded-lg flex items-center gap-1.5 ${deviceInfo.isOnline !== false ? 'text-emerald-400 bg-emerald-500/10 border border-emerald-500/20' : 'text-rose-400 bg-rose-500/10 border border-rose-500/20'}`}>
+                <span className={`w-2 h-2 rounded-full shrink-0 ${deviceInfo.isOnline !== false ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'}`}></span>
+                {liveClock}
+              </span>
+            </div>
+          </div>
+
           {/* SƠ ĐỒ NĂNG LƯỢNG VỚI INVERTER VÀ 5 THẺ KÍNH MỜ TƯƠNG TÁC POPUP */}
           <InteractiveTopology
             pvPower={effectivePvPower}
-            pv1Power={flowData.pv1Power * multiplier}
-            pv2Power={flowData.pv2Power * multiplier}
+            pv1Power={flowData.pv1Power}
+            pv2Power={flowData.pv2Power}
             pv1Voltage={flowData.pv1Voltage}
-            pv1Current={flowData.pv1Current * multiplier}
+            pv1Current={flowData.pv1Current}
             pv2Voltage={flowData.pv2Voltage}
-            pv2Current={flowData.pv2Current * multiplier}
+            pv2Current={flowData.pv2Current}
             gridPower={effectiveGridPower}
             gridVoltage={flowData.gridVoltage}
             gridFreq={flowData.gridFreq}
-            gridCurrent={flowData.gridCurrent * multiplier}
+            gridCurrent={flowData.gridCurrent}
             batteryPower={effectiveBatteryPower}
             batteryVoltage={flowData.batteryVoltage}
-            batteryCurrent={flowData.batteryCurrent * multiplier}
+            batteryCurrent={flowData.batteryCurrent}
             batterySoc={flowData.batterySoc}
             batteryTemp={flowData.batteryTemp}
-            backupPower={effectiveBackupPower}
+            backupPower={flowData.backupPower}
             backupVoltage={flowData.backupVoltage}
-            backupCurrent={flowData.backupCurrent * multiplier}
-            loadPower={effectiveLoadPower}
-            loadCurrent={flowData.loadCurrent * multiplier}
+            backupCurrent={flowData.backupCurrent}
+            loadPower={flowData.loadPower}
+            loadCurrent={flowData.loadCurrent}
             temperature={flowData.temperature}
             tempF={flowData.tempF}
             todayPvEnergy={effectivePvEnergy}
@@ -512,7 +687,7 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
                 {effectivePvEnergy} kWh
               </span>
               <span className={`text-[9px] sm:text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'} font-mono block truncate`}>
-                Tức thời: {effectivePvPower} W
+                Tức thời: {effectivePvPower ?? '--'} W
               </span>
             </div>
             
@@ -526,7 +701,7 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
                 {effectiveLoadEnergy} kWh
               </span>
               <span className={`text-[9px] sm:text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'} font-mono block truncate`}>
-                Tải tức thời: {effectiveLoadPower} W
+                Tải tức thời: {effectiveLoadPower ?? '--'} W
               </span>
             </div>
 
@@ -958,19 +1133,20 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
       />
 
       {/* Modal Cấu Hình Biến Tần Inverter (Remote Config - Mở cho tất cả vai trò trong giai đoạn phát triển) */}
-      <RemoteConfigModal
+      <InverterSettingsModal
         station={{
           stationId: currentStationId,
           stationName: fleetConfig?.stationName || deviceInfo.stationName,
-          deviceId: deviceInfo.deviceId,
+          deviceId: deviceInfo.deviceId || (userStations.find(s => String(s.stationId) === String(currentStationId))?.devices?.[0]?.deviceId) || (userStations[0]?.devices?.[0]?.deviceId) || '',
           serialNumber: deviceInfo.serialNumber,
           devices: [{
-            deviceId: deviceInfo.deviceId,
+            deviceId: deviceInfo.deviceId || (userStations.find(s => String(s.stationId) === String(currentStationId))?.devices?.[0]?.deviceId) || (userStations[0]?.devices?.[0]?.deviceId) || '',
             serialNumber: deviceInfo.serialNumber,
             deviceName: deviceInfo.deviceName
           }]
         }}
         isOpen={isConfigOpen}
+        readOnly={!canConfig}
         onClose={() => setIsConfigOpen(false)}
       />
 

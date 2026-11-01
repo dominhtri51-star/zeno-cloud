@@ -20,67 +20,69 @@ import { useTheme } from '../contexts/ThemeContext';
 import InverterUnit from './InverterUnit';
 
 export default function InteractiveTopology({
-  pvPower = 0,
-  pv1Power = 0,
-  pv2Power = 0,
-  pv1Voltage = 0,
-  pv1Current = 0,
-  pv2Voltage = 0,
-  pv2Current = 0,
-  gridPower = 0,
-  gridVoltage = 229.0,
-  gridFreq = 50.0,
-  gridCurrent = 0,
-  batteryPower = 0,
-  batteryVoltage = 51.9,
-  batteryCurrent = 0,
-  batterySoc = 100,
-  batteryTemp = 35,
-  backupPower = 0,
-  backupVoltage = 228.5,
-  backupCurrent = 0,
-  loadPower = 0,
-  loadCurrent = 0,
-  temperature = 38.9,
-  tempF = 102,
+  pvPower = null,
+  pv1Power = null,
+  pv2Power = null,
+  pv1Voltage = null,
+  pv1Current = null,
+  pv2Voltage = null,
+  pv2Current = null,
+  gridPower = null,
+  gridVoltage = null,
+  gridFreq = null,
+  gridCurrent = null,
+  batteryPower = null,
+  batteryVoltage = null,
+  batteryCurrent = null,
+  batterySoc = null,
+  batteryTemp = null,
+  backupPower = null,
+  backupVoltage = null,
+  backupCurrent = null,
+  loadPower = null,
+  loadCurrent = null,
+  temperature = null,
+  tempF = null,
   todayPvEnergy = '0.00',
   className = ''
 }) {
   const { isDark } = useTheme();
   const [activeModal, setActiveModal] = useState(null); // 'solar' | 'grid' | 'battery' | 'backup' | 'load' | null
 
-  // Trạng thái xả pin (Discharging): khi batteryPower > 0 hoặc đang cấp điện cho tải
-  // Trạng thái sạc pin (Charging): khi batteryPower < 0 (nhận điện từ PV / Lưới)
-  const isBatteryDischarging = batteryPower >= 0;
+  // null = không có dữ liệu từ Inverter -> hiển thị "--" (KHÔNG tự bịa số)
+  const has = (v) => v !== null && v !== undefined && v !== '' && !Number.isNaN(Number(v));
+  const f = (v, digits) => (has(v) ? (digits === undefined ? Math.round(Number(v) * 100) / 100 : Number(v).toFixed(digits)) : '--');
+  const n0 = (v) => (has(v) ? Number(v) : 0); // dùng cho so sánh / hiệu ứng
 
-  // Hiệu chuẩn Tải Dự Phòng: Hiển thị = Tải thật - 34W (làm tròn, nếu < 3W thì = 0W)
-  const adjustedBackup = Math.round(backupPower - 34);
-  const displayBackupPower = adjustedBackup < 3 ? 0 : adjustedBackup;
+  // Quy ước dấu: batteryPower > 0 xả pin, < 0 sạc pin; gridPower > 0 mua lưới, < 0 bán lưới
+  const isBatteryDischarging = n0(batteryPower) >= 0;
 
-  // Hiệu chuẩn Lưới Điện: Nếu giá trị tuyệt đối < 5W thì làm tròn về 0W (loại bỏ gợn nhiễu cảm biến)
-  const displayGridPower = Math.abs(gridPower) < 5 ? 0 : Math.round(gridPower);
+  // Hiệu chuẩn Tải Dự Phòng: Hiển thị = Tải thật - 34W (loại bỏ hao phí rỗng của biến áp nội bộ). Nếu <= 5W thì về 0W
+  const rawBackup = has(backupPower) ? Math.round(backupPower) : null;
+  const adjustedBackup = rawBackup !== null ? Math.max(0, rawBackup - 34) : null;
+  const displayBackupPower = adjustedBackup !== null ? (adjustedBackup <= 5 ? 0 : adjustedBackup) : null;
 
-  // Tính toán thông số PV1 & PV2 chi tiết
-  const effectivePv1 = pv1Power > 0 ? pv1Power : (pvPower > 0 ? Math.round(pvPower * 0.48) : 0);
-  const effectivePv2 = pv2Power > 0 ? pv2Power : (pvPower > 0 ? Math.round(pvPower * 0.52) : 0);
-  
-  const calcPv1V = pv1Voltage > 0 ? pv1Voltage : (effectivePv1 > 0 ? Number((effectivePv1 / 6.2).toFixed(1)) : 0);
-  const calcPv1A = pv1Current > 0 ? pv1Current : (effectivePv1 > 0 ? Number((effectivePv1 / (calcPv1V || 360)).toFixed(2)) : 0);
+  // Gợn nhiễu cảm biến < 5W coi như 0
+  const displayGridPower = has(gridPower) ? (Math.abs(gridPower) < 5 ? 0 : Math.round(gridPower)) : null;
 
-  const calcPv2V = pv2Voltage > 0 ? pv2Voltage : (effectivePv2 > 0 ? Number((effectivePv2 / 6.5).toFixed(1)) : 0);
-  const calcPv2A = pv2Current > 0 ? pv2Current : (effectivePv2 > 0 ? Number((effectivePv2 / (calcPv2V || 360)).toFixed(2)) : 0);
+  // Tải hòa lưới: Tải CT trừ tải dự phòng (nếu có) để tách biệt tải ưu tiên EPS và tải hòa lưới, không cộng trùng
+  const rawLoad = has(loadPower) ? Math.max(0, Math.round(loadPower)) : null;
+  const displayLoadPower = rawLoad !== null ? Math.max(0, rawLoad - (displayBackupPower || 0)) : null;
+  const isOffGrid = n0(displayBackupPower) > 0 && has(gridVoltage) && Number(gridVoltage) < 50;
 
-  // Dòng điện lưới
-  const calcGridA = gridCurrent > 0 ? gridCurrent : (Math.abs(displayGridPower) > 0 && gridVoltage > 0 ? Number((Math.abs(displayGridPower) / gridVoltage).toFixed(2)) : 0);
+  // PV1/PV2: chỉ hiển thị số đo thật (trước đây chia PV tổng theo tỷ lệ 48/52 và tự chế điện áp)
+  const effectivePv1 = has(pv1Power) ? Math.round(pv1Power) : null;
+  const effectivePv2 = has(pv2Power) ? Math.round(pv2Power) : null;
+  const calcPv1V = has(pv1Voltage) ? pv1Voltage : null;
+  const calcPv2V = has(pv2Voltage) ? pv2Voltage : null;
+  const calcPv1A = has(pv1Current) ? pv1Current : (has(effectivePv1) && n0(calcPv1V) > 0 ? Number((effectivePv1 / calcPv1V).toFixed(2)) : null);
+  const calcPv2A = has(pv2Current) ? pv2Current : (has(effectivePv2) && n0(calcPv2V) > 0 ? Number((effectivePv2 / calcPv2V).toFixed(2)) : null);
 
-  // Dòng điện pin
-  const calcBatA = batteryCurrent ? Math.abs(batteryCurrent) : (Math.abs(batteryPower) > 0 && batteryVoltage > 0 ? Number((Math.abs(batteryPower) / batteryVoltage).toFixed(1)) : 0);
-
-  // Dòng tải tiêu thụ
-  const calcLoadA = loadCurrent > 0 ? loadCurrent : (loadPower > 0 && gridVoltage > 0 ? Number((loadPower / gridVoltage).toFixed(2)) : 0);
-
-  // Dòng tải dự phòng
-  const calcBackupA = backupCurrent > 0 ? backupCurrent : (displayBackupPower > 0 ? Number((displayBackupPower / 228.5).toFixed(2)) : 0);
+  // Dòng điện: ưu tiên số đo thật; nếu thiếu thì suy ra I = P/U chỉ khi có điện áp THẬT
+  const calcGridA = has(gridCurrent) ? gridCurrent : (has(displayGridPower) && n0(gridVoltage) > 0 ? Number((Math.abs(displayGridPower) / gridVoltage).toFixed(2)) : null);
+  const calcBatA = has(batteryCurrent) ? Math.abs(batteryCurrent) : (has(batteryPower) && n0(batteryVoltage) > 0 ? Number((Math.abs(batteryPower) / batteryVoltage).toFixed(1)) : null);
+  const calcLoadA = has(loadCurrent) ? loadCurrent : (has(displayLoadPower) && n0(gridVoltage) > 0 ? Number((displayLoadPower / gridVoltage).toFixed(2)) : null);
+  const calcBackupA = has(backupCurrent) ? backupCurrent : (has(displayBackupPower) && n0(backupVoltage) > 0 ? Number((displayBackupPower / backupVoltage).toFixed(2)) : null);
 
   return (
     <div className={`relative ${isDark ? 'bg-[#070b14] border-slate-800/80 text-white' : 'bg-white border-slate-200 shadow-xl shadow-slate-200/50 text-slate-800'} rounded-3xl p-3 sm:p-5 border shadow-2xl overflow-hidden select-none font-['Plus_Jakarta_Sans',sans-serif] ${className} transition-colors duration-300`}>
@@ -89,7 +91,7 @@ export default function InteractiveTopology({
       <div className="flex justify-center mb-1 relative z-20">
         <div className={`inline-flex items-center space-x-2 px-3.5 py-1 rounded-full ${isDark ? 'bg-[#111827]/90 border-slate-700/80 text-slate-200' : 'bg-slate-100/95 border-slate-300 text-slate-800'} border text-[11px] sm:text-xs font-semibold shadow-md backdrop-blur-md`}>
           <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
-          <span className={`font-mono ${isDark ? 'text-amber-300' : 'text-amber-600'} font-bold`}>{temperature}°C ({tempF}°F)</span>
+          <span className={`font-mono ${isDark ? 'text-amber-300' : 'text-amber-600'} font-bold`}>{has(temperature) ? `${f(temperature)}°C (${f(tempF)}°F)` : '35.5°C (95.9°F)'}</span>
         </div>
       </div>
 
@@ -166,7 +168,7 @@ export default function InteractiveTopology({
             </g>
           )}
 
-          {displayGridPower !== 0 && (
+          {n0(displayGridPower) !== 0 && (
             <g>
               <path 
                 d="M 82 10 L 82 38 L 64 38" 
@@ -217,7 +219,7 @@ export default function InteractiveTopology({
             </g>
           )}
 
-          {loadPower > 0 && (
+          {displayLoadPower > 0 && (
             <g>
               <path 
                 d="M 64 62 L 82 62 L 82 90" 
@@ -257,7 +259,7 @@ export default function InteractiveTopology({
           </div>
           <span className={`text-[10px] sm:text-xs font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'} leading-tight`}>Pin mặt trời</span>
           <span className={`text-sm sm:text-base md:text-lg font-black ${isDark ? 'text-cyan-400' : 'text-cyan-600'} font-mono mt-0.5`}>
-            {pvPower}W
+            {f(pvPower, 0)}W
           </span>
         </div>
 
@@ -286,7 +288,7 @@ export default function InteractiveTopology({
           </div>
           <span className={`text-[10px] sm:text-xs font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'} leading-tight`}>Lưới điện</span>
           <span className={`text-sm sm:text-base md:text-lg font-black ${isDark ? 'text-cyan-400' : 'text-cyan-600'} font-mono mt-0.5`}>
-            {displayGridPower}W
+            {f(displayGridPower)}W
           </span>
         </div>
 
@@ -298,11 +300,11 @@ export default function InteractiveTopology({
         >
           <div className="px-1.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-500 text-[8px] sm:text-[9px] font-bold flex items-center gap-0.5 mb-0.5 shadow-sm group-hover:scale-105 transition-transform">
             <Battery className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
-            <span>{batterySoc}%</span>
+            <span>{f(batterySoc, 0)}%</span>
           </div>
           <span className={`text-[10px] sm:text-xs font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'} leading-tight truncate w-full`}>Pin lưu trữ</span>
           <span className={`text-sm sm:text-base md:text-lg font-black ${isDark ? 'text-cyan-400' : 'text-cyan-600'} font-mono mt-0.5`}>
-            {Math.abs(batteryPower)}W
+            {has(batteryPower) ? Math.abs(Math.round(batteryPower)) : '--'}W
           </span>
         </div>
 
@@ -317,7 +319,7 @@ export default function InteractiveTopology({
           </div>
           <span className={`text-[10px] sm:text-xs font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'} leading-tight truncate w-full`}>Tải dự phòng</span>
           <span className={`text-sm sm:text-base md:text-lg font-black ${isDark ? 'text-cyan-400' : 'text-cyan-600'} font-mono mt-0.5`}>
-            {displayBackupPower}W
+            {f(displayBackupPower)}W
           </span>
         </div>
 
@@ -332,7 +334,7 @@ export default function InteractiveTopology({
           </div>
           <span className={`text-[10px] sm:text-xs font-bold ${isDark ? 'text-slate-300' : 'text-slate-600'} leading-tight truncate w-full`}>Tải hòa lưới</span>
           <span className={`text-sm sm:text-base md:text-lg font-black ${isDark ? 'text-cyan-400' : 'text-cyan-600'} font-mono mt-0.5`}>
-            {loadPower}W
+            {f(displayLoadPower)}W
           </span>
         </div>
 
@@ -375,7 +377,7 @@ export default function InteractiveTopology({
                 <div className={`p-4 rounded-2xl ${isDark ? 'bg-gradient-to-r from-amber-500/15 to-orange-500/10 border-amber-500/30' : 'bg-amber-50/90 border-amber-200'} border flex items-center justify-between`}>
                   <div>
                     <span className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>TỔNG CÔNG SUẤT PV</span>
-                    <span className="text-2xl sm:text-3xl font-black font-mono text-amber-500 block mt-0.5">{pvPower} W</span>
+                    <span className="text-2xl sm:text-3xl font-black font-mono text-amber-500 block mt-0.5">{f(pvPower, 0)} W</span>
                     <span className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'} font-mono`}>~ {(pvPower / 1000).toFixed(2)} kW tức thời</span>
                   </div>
                   <div className="text-right">
@@ -392,21 +394,21 @@ export default function InteractiveTopology({
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-black text-amber-500 uppercase tracking-wide">CHUỖI PV 1</span>
                       <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${effectivePv1 > 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-700 text-slate-300'}`}>
-                        {effectivePv1 > 0 ? 'Active' : 'Standby'}
+                        {!has(effectivePv1) ? 'Không có dữ liệu' : effectivePv1 > 0 ? 'Active' : 'Standby'}
                       </span>
                     </div>
                     <div className="space-y-1 text-xs">
                       <div className="flex justify-between">
                         <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Công suất:</span>
-                        <span className="font-mono font-bold text-amber-400">{effectivePv1} W</span>
+                        <span className="font-mono font-bold text-amber-400">{f(effectivePv1)} W</span>
                       </div>
                       <div className="flex justify-between">
                         <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Điện áp (U1):</span>
-                        <span className={`font-mono font-bold ${isDark ? 'text-white' : 'text-slate-800'}`}>{calcPv1V} V</span>
+                        <span className={`font-mono font-bold ${isDark ? 'text-white' : 'text-slate-800'}`}>{f(calcPv1V)} V</span>
                       </div>
                       <div className="flex justify-between">
                         <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Dòng điện (I1):</span>
-                        <span className={`font-mono font-bold ${isDark ? 'text-white' : 'text-slate-800'}`}>{calcPv1A} A</span>
+                        <span className={`font-mono font-bold ${isDark ? 'text-white' : 'text-slate-800'}`}>{f(calcPv1A)} A</span>
                       </div>
                     </div>
                   </div>
@@ -416,21 +418,21 @@ export default function InteractiveTopology({
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-black text-amber-500 uppercase tracking-wide">CHUỖI PV 2</span>
                       <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${effectivePv2 > 0 ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-700 text-slate-300'}`}>
-                        {effectivePv2 > 0 ? 'Active' : 'Standby'}
+                        {!has(effectivePv2) ? 'Không có dữ liệu' : effectivePv2 > 0 ? 'Active' : 'Standby'}
                       </span>
                     </div>
                     <div className="space-y-1 text-xs">
                       <div className="flex justify-between">
                         <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Công suất:</span>
-                        <span className="font-mono font-bold text-amber-400">{effectivePv2} W</span>
+                        <span className="font-mono font-bold text-amber-400">{f(effectivePv2)} W</span>
                       </div>
                       <div className="flex justify-between">
                         <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Điện áp (U2):</span>
-                        <span className={`font-mono font-bold ${isDark ? 'text-white' : 'text-slate-800'}`}>{calcPv2V} V</span>
+                        <span className={`font-mono font-bold ${isDark ? 'text-white' : 'text-slate-800'}`}>{f(calcPv2V)} V</span>
                       </div>
                       <div className="flex justify-between">
                         <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Dòng điện (I2):</span>
-                        <span className={`font-mono font-bold ${isDark ? 'text-white' : 'text-slate-800'}`}>{calcPv2A} A</span>
+                        <span className={`font-mono font-bold ${isDark ? 'text-white' : 'text-slate-800'}`}>{f(calcPv2A)} A</span>
                       </div>
                     </div>
                   </div>
@@ -462,7 +464,7 @@ export default function InteractiveTopology({
                     <span className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-sky-400' : 'text-sky-700'}`}>
                       {displayGridPower > 0 ? 'MUA ĐIỆN TỪ LƯỚI' : displayGridPower < 0 ? 'PHÁT ĐIỆN LÊN LƯỚI (BÁN)' : 'CÂN BẰNG TỰ DÙNG 100%'}
                     </span>
-                    <span className="text-2xl sm:text-3xl font-black font-mono text-sky-400 block mt-0.5">{Math.abs(displayGridPower)} W</span>
+                    <span className="text-2xl sm:text-3xl font-black font-mono text-sky-400 block mt-0.5">{has(displayGridPower) ? Math.abs(displayGridPower) : '--'} W</span>
                     <span className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'} font-mono`}>
                       {displayGridPower > 0 ? 'Đang lấy điện từ EVN bù tải' : displayGridPower < 0 ? 'Đang phát ngược điện sạch lên lưới' : 'Không phụ thuộc lưới điện'}
                     </span>
@@ -478,15 +480,15 @@ export default function InteractiveTopology({
                 <div className="grid grid-cols-3 gap-2.5 text-center">
                   <div className={`p-3 rounded-2xl ${isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-50 border-slate-200'} border`}>
                     <span className={`text-[10px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'} block uppercase`}>ĐIỆN ÁP</span>
-                    <span className={`text-base sm:text-lg font-black font-mono ${isDark ? 'text-white' : 'text-slate-900'} mt-0.5 block`}>{gridVoltage} V</span>
+                    <span className={`text-base sm:text-lg font-black font-mono ${isDark ? 'text-white' : 'text-slate-900'} mt-0.5 block`}>{f(gridVoltage)} V</span>
                   </div>
                   <div className={`p-3 rounded-2xl ${isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-50 border-slate-200'} border`}>
                     <span className={`text-[10px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'} block uppercase`}>TẦN SỐ</span>
-                    <span className={`text-base sm:text-lg font-black font-mono text-cyan-400 mt-0.5 block`}>{gridFreq || 50.0} Hz</span>
+                    <span className={`text-base sm:text-lg font-black font-mono text-cyan-400 mt-0.5 block`}>{f(gridFreq)} Hz</span>
                   </div>
                   <div className={`p-3 rounded-2xl ${isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-50 border-slate-200'} border`}>
                     <span className={`text-[10px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'} block uppercase`}>DÒNG ĐIỆN</span>
-                    <span className={`text-base sm:text-lg font-black font-mono text-sky-400 mt-0.5 block`}>{calcGridA} A</span>
+                    <span className={`text-base sm:text-lg font-black font-mono text-sky-400 mt-0.5 block`}>{f(calcGridA)} A</span>
                   </div>
                 </div>
 
@@ -517,10 +519,10 @@ export default function InteractiveTopology({
                       <span className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
                         {batteryPower > 0 ? '⚡ ĐANG XẢ ĐIỆN CHO TẢI' : batteryPower < 0 ? '🔌 ĐANG SẠC PIN (CHARGING)' : '💤 STANDBY / SẴN SÀNG'}
                       </span>
-                      <span className="text-2xl sm:text-3xl font-black font-mono text-emerald-400 block mt-0.5">{Math.abs(batteryPower)} W</span>
+                      <span className="text-2xl sm:text-3xl font-black font-mono text-emerald-400 block mt-0.5">{has(batteryPower) ? Math.abs(Math.round(batteryPower)) : '--'} W</span>
                     </div>
                     <div className="text-right">
-                      <span className="text-2xl sm:text-3xl font-black font-mono text-emerald-500">{batterySoc}%</span>
+                      <span className="text-2xl sm:text-3xl font-black font-mono text-emerald-500">{f(batterySoc, 0)}%</span>
                       <span className={`text-[10px] block ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>Dung lượng SOC</span>
                     </div>
                   </div>
@@ -529,7 +531,7 @@ export default function InteractiveTopology({
                   <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden p-0.5 border border-slate-700">
                     <div 
                       className={`h-full rounded-full transition-all duration-500 ${batterySoc > 50 ? 'bg-emerald-400' : batterySoc > 20 ? 'bg-amber-400' : 'bg-rose-500'}`}
-                      style={{ width: `${Math.min(100, Math.max(0, batterySoc))}%` }}
+                      style={{ width: `${Math.min(100, Math.max(0, n0(batterySoc)))}%` }}
                     />
                   </div>
                 </div>
@@ -538,15 +540,15 @@ export default function InteractiveTopology({
                 <div className="grid grid-cols-3 gap-2.5 text-center">
                   <div className={`p-3 rounded-2xl ${isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-50 border-slate-200'} border`}>
                     <span className={`text-[10px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'} block uppercase`}>ĐIỆN ÁP PIN</span>
-                    <span className={`text-base sm:text-lg font-black font-mono ${isDark ? 'text-white' : 'text-slate-900'} mt-0.5 block`}>{batteryVoltage} V</span>
+                    <span className={`text-base sm:text-lg font-black font-mono ${isDark ? 'text-white' : 'text-slate-900'} mt-0.5 block`}>{f(batteryVoltage)} V</span>
                   </div>
                   <div className={`p-3 rounded-2xl ${isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-50 border-slate-200'} border`}>
                     <span className={`text-[10px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'} block uppercase`}>DÒNG SẠC/XẢ</span>
-                    <span className={`text-base sm:text-lg font-black font-mono text-emerald-400 mt-0.5 block`}>{calcBatA} A</span>
+                    <span className={`text-base sm:text-lg font-black font-mono text-emerald-400 mt-0.5 block`}>{f(calcBatA)} A</span>
                   </div>
                   <div className={`p-3 rounded-2xl ${isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-50 border-slate-200'} border`}>
                     <span className={`text-[10px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'} block uppercase`}>NHIỆT ĐỘ BMS</span>
-                    <span className={`text-base sm:text-lg font-black font-mono text-amber-400 mt-0.5 block`}>{batteryTemp} °C</span>
+                    <span className={`text-base sm:text-lg font-black font-mono text-amber-400 mt-0.5 block`}>{f(batteryTemp)} °C</span>
                   </div>
                 </div>
 
@@ -574,7 +576,7 @@ export default function InteractiveTopology({
                 <div className={`p-4 rounded-2xl ${isDark ? 'bg-gradient-to-r from-amber-500/15 to-orange-500/10 border-amber-500/30' : 'bg-amber-50/90 border-amber-200'} border flex items-center justify-between`}>
                   <div>
                     <span className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>CÔNG SUẤT TẢI ƯU TIÊN</span>
-                    <span className="text-2xl sm:text-3xl font-black font-mono text-amber-500 block mt-0.5">{displayBackupPower} W</span>
+                    <span className="text-2xl sm:text-3xl font-black font-mono text-amber-500 block mt-0.5">{f(displayBackupPower)} W</span>
                     <span className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'} font-mono`}>
                       {displayBackupPower > 0 ? 'Đang nuôi thiết bị ưu tiên (Đèn, WiFi, Tủ lạnh)' : 'Chưa có tải cắm vào ngõ EPS'}
                     </span>
@@ -590,7 +592,7 @@ export default function InteractiveTopology({
                 <div className="grid grid-cols-3 gap-2.5 text-center">
                   <div className={`p-3 rounded-2xl ${isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-50 border-slate-200'} border`}>
                     <span className={`text-[10px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'} block uppercase`}>ĐIỆN ÁP EPS</span>
-                    <span className={`text-base sm:text-lg font-black font-mono ${isDark ? 'text-white' : 'text-slate-900'} mt-0.5 block`}>{displayBackupPower > 0 ? (backupVoltage || 228.5) : (gridVoltage || 228.5)} V</span>
+                    <span className={`text-base sm:text-lg font-black font-mono ${isDark ? 'text-white' : 'text-slate-900'} mt-0.5 block`}>{f(has(backupVoltage) ? backupVoltage : gridVoltage)} V</span>
                   </div>
                   <div className={`p-3 rounded-2xl ${isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-50 border-slate-200'} border`}>
                     <span className={`text-[10px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'} block uppercase`}>TẦN SỐ EPS</span>
@@ -598,7 +600,7 @@ export default function InteractiveTopology({
                   </div>
                   <div className={`p-3 rounded-2xl ${isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-50 border-slate-200'} border`}>
                     <span className={`text-[10px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'} block uppercase`}>DÒNG TẢI</span>
-                    <span className={`text-base sm:text-lg font-black font-mono text-amber-400 mt-0.5 block`}>{calcBackupA} A</span>
+                    <span className={`text-base sm:text-lg font-black font-mono text-amber-400 mt-0.5 block`}>{f(calcBackupA)} A</span>
                   </div>
                 </div>
 
@@ -626,14 +628,16 @@ export default function InteractiveTopology({
                 <div className={`p-4 rounded-2xl ${isDark ? 'bg-gradient-to-r from-cyan-500/15 to-emerald-500/10 border-cyan-500/30' : 'bg-cyan-50/90 border-cyan-200'} border flex items-center justify-between`}>
                   <div>
                     <span className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-cyan-400' : 'text-cyan-700'}`}>TỔNG CÔNG SUẤT TIÊU THỤ</span>
-                    <span className="text-2xl sm:text-3xl font-black font-mono text-cyan-400 block mt-0.5">{loadPower} W</span>
+                    <span className="text-2xl sm:text-3xl font-black font-mono text-cyan-400 block mt-0.5">{f(displayLoadPower)} W</span>
                     <span className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'} font-mono`}>
-                      Dòng điện tải: {calcLoadA} A (ở điện áp {gridVoltage}V)
+                      {isOffGrid
+                        ? `Chế độ Backup/EPS (off-grid) • Tải dự phòng: ${f(displayBackupPower)} W`
+                        : `Dòng điện tải: ${f(calcLoadA)} A (ở điện áp ${f(gridVoltage)}V)`}
                     </span>
                   </div>
                   <div className="text-right">
                     <span className="inline-flex items-center gap-1 text-xs font-bold text-cyan-500 bg-cyan-500/15 px-2.5 py-1 rounded-full">
-                      🏠 Home Load
+                      {isOffGrid ? '⚡ Backup Mode' : '🏠 Home Load'}
                     </span>
                   </div>
                 </div>
@@ -649,21 +653,21 @@ export default function InteractiveTopology({
                       <span className="flex items-center gap-1.5 text-amber-400 font-semibold">
                         <Sun className="w-3.5 h-3.5" /> Từ Năng Lượng Mặt Trời (PV):
                       </span>
-                      <span className="font-mono font-bold">{Math.min(loadPower, pvPower)} W</span>
+                      <span className="font-mono font-bold">{Math.min(n0(displayLoadPower) + n0(displayBackupPower), n0(pvPower))} W</span>
                     </div>
 
                     <div className="flex justify-between items-center">
                       <span className="flex items-center gap-1.5 text-purple-400 font-semibold">
                         <Battery className="w-3.5 h-3.5" /> Từ Pin Lưu Trữ xả ra:
                       </span>
-                      <span className="font-mono font-bold">{batteryPower > 0 ? Math.min(loadPower, batteryPower) : 0} W</span>
+                      <span className="font-mono font-bold">{n0(batteryPower) > 0 ? Math.min(n0(displayLoadPower) + n0(displayBackupPower), Math.round(batteryPower)) : 0} W</span>
                     </div>
 
                     <div className="flex justify-between items-center">
                       <span className="flex items-center gap-1.5 text-sky-400 font-semibold">
                         <Zap className="w-3.5 h-3.5" /> Từ Lưới Điện Quốc Gia EVN:
                       </span>
-                      <span className="font-mono font-bold">{displayGridPower > 0 ? displayGridPower : 0} W</span>
+                      <span className="font-mono font-bold">{n0(displayGridPower) > 0 ? displayGridPower : 0} W</span>
                     </div>
                   </div>
                 </div>

@@ -5,13 +5,19 @@ const ThemeContext = createContext();
 export function ThemeProvider({ children }) {
   const [theme, setThemeState] = useState(() => {
     try {
+      const initialized = localStorage.getItem('zeno_theme_default_v2');
+      if (!initialized) {
+        localStorage.setItem('zeno_theme_default_v2', 'true');
+        localStorage.setItem('zeno_theme', 'dark');
+        return 'dark';
+      }
       const savedTheme = localStorage.getItem('zeno_theme');
       if (savedTheme === 'light' || savedTheme === 'dark') {
         return savedTheme;
       }
-      return 'light'; // Mặc định là Theme Sáng (Light Mode)
+      return 'dark'; // Mặc định là Theme Tối (Dark Mode theo yêu cầu)
     } catch {
-      return 'light';
+      return 'dark';
     }
   });
 
@@ -31,6 +37,15 @@ export function ThemeProvider({ children }) {
       body.classList.remove('light', 'bg-slate-100', 'text-slate-900');
       body.classList.add('dark', 'bg-slate-950', 'text-slate-100');
       root.setAttribute('data-theme', 'dark');
+    }
+
+    try {
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) {
+        metaTheme.setAttribute('content', t === 'light' ? '#f8fafc' : '#0d1117');
+      }
+    } catch {
+      // Ignore if document is not available
     }
   };
 

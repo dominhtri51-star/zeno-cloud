@@ -136,7 +136,13 @@ export default function InverterSettingsModal({ station, isOpen, onClose, readOn
     }
     return opts;
   }
-  const rangeFor = (f) => ({ min: schema[f.key]?.min ?? f.min, max: schema[f.key]?.max ?? f.max });
+  const rangeFor = (f) => {
+    // Ưu tiên dải được định nghĩa chuẩn trong spec (f.min, f.max)
+    // để tránh bị dải gợi ý 12V/24V của ắc quy từ Cloud ghi đè lên hệ pin lithium 48V.
+    const min = f?.min !== undefined ? f.min : (schema[f?.key]?.min ?? undefined);
+    const max = f?.max !== undefined ? f.max : (schema[f?.key]?.max ?? undefined);
+    return { min, max };
+  };
 
   function readbackHint(field) {
     if (!field?.readback || !tele[field.readback]) return null;

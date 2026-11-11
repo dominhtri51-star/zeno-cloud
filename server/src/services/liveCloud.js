@@ -7,6 +7,9 @@ const systemSettings = require('./systemSettings');
 const security = require('../utils/security');
 const sessionToken = require('../utils/sessionToken');
 const siseliSign = require('../utils/siseliSign');
+const gcsStore = require('../utils/gcsStore');
+
+const GCS_SESSIONS_PATH = 'config/sessions.json';
 
 const toMd5 = (str) => (str ? crypto.createHash('md5').update(String(str)).digest('hex') : '');
 
@@ -34,8 +37,8 @@ function integrateRecords(list, unitMap, maxGapHours = 0.5) {
   const sum = { pv: null, chg: null, dis: null, buy: null, sell: null, load: null };
   const sorted = (list || [])
     .filter(r => r && r.time)
-    .map(r => ({ t: new Date(r.time).getTime(), k: normalizeRecordToKw(r, unitMap) }))
-    .filter(r => Number.isFinite(r.t))
+    .map(r => ({ t: parseCloudTime(r.time), k: normalizeRecordToKw(r, unitMap) }))
+    .filter(r => r.t !== null && Number.isFinite(r.t))
     .sort((a, b) => a.t - b.t);
   for (let i = 1; i < sorted.length; i++) {
     const dt = (sorted[i].t - sorted[i - 1].t) / 3600000;
@@ -120,16 +123,36 @@ class LiveCloudService {
     this.userCloudTokens = {}; // Map account hoặc zeno_token -> raw cloudToken
     this.userTokensExpires = {}; // Map account -> timestamp hết hạn token
     this.refreshTokens = {}; // Map account -> refreshToken (chuẩn Sun Wise)
+    this.userCloudUserIds = {}; // Map account -> numeric Siseli userId (cho fast-report 1s)
+    this.masterCloudUserId = null;
     this.activeRefreshToken = null; // Master refreshToken
     this.tokenToAccount = {}; // Map token -> account username
-    this.storageFile = path.join(__dirname, '../../data/device_configs.json');
+    this._masterTokenPromise = null;
+    this._userTokenPromises = new Map();
+    this._stationsCache = new Map();
+    this._stationsInFlight = new Map();
+    this._liveFlowCache = new Map();
+    this._liveFlowInFlight = new Map();
+    this._dtuCache = new Map();
+    this._fastSupportCache = new Map();
+
+    const baseDataDir = process.env.ZENO_TEST_DATA_DIR || path.join(__dirname, '../../data');
+    this.storageFile = path.join(baseDataDir, 'device_configs.json');
     this.deviceConfigCache = this.loadDeviceConfigs();
-    this.sessionFile = path.join(__dirname, '../../data/sessions.json');
+    this.sessionFile = path.join(baseDataDir, 'sessions.json');
     this.loadSessions();
+    this.readyPromise = this.initCloudSessions();
+    gcsStore.startGenerationPoller([
+      {
+        remotePath: GCS_SESSIONS_PATH,
+        onRemoteUpdate: (remoteData) => this._mergeRemoteSessions(remoteData)
+      }
+    ], 60000);
 
     // ============ CACHE CLEANUP ============
     // Dọn dẹp cache mỗi 30 phút để ngăn memory leak khi server chạy liên tục
     this._cleanupInterval = setInterval(() => this._purgeStaleCache(), 30 * 60 * 1000);
+    if (typeof this._cleanupInterval.unref === 'function') this._cleanupInterval.unref();
 
     // Proactive token refresh: tự động renew master token trước khi hết hạn
     this._tokenRefreshInterval = setInterval(async () => {
@@ -142,6 +165,7 @@ class LiveCloudService {
         console.warn('[LiveCloud] Proactive token refresh failed:', e.message);
       }
     }, 5 * 60 * 1000); // Kiểm tra mỗi 5 phút
+    if (typeof this._tokenRefreshInterval.unref === 'function') this._tokenRefreshInterval.unref();
   }
 
   // Dọn dẹp cache cũ, token hết hạn, giải phóng bộ nhớ
@@ -169,16 +193,26 @@ class LiveCloudService {
       }
     }
 
-    // 3. Xóa dailyIntegralCache cho ngày > 3 ngày trước
+    // 3. Xóa dailyIntegralCache cho ngày > 3 ngày trước (theo giờ VN)
     if (typeof dailyIntegralCache !== 'undefined' && dailyIntegralCache instanceof Map) {
-      const threeDaysAgo = new Date();
-      threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);
-      const cutoff = threeDaysAgo.toISOString().slice(0, 10);
+      const cutoff = vnDateStr(new Date(now - 3 * 24 * 3600 * 1000));
       for (const [key] of dailyIntegralCache) {
         const dateMatch = key.match(/_(\d{4}-\d{2}-\d{2})$/);
         if (dateMatch && dateMatch[1] < cutoff) {
           dailyIntegralCache.delete(key);
           cleaned++;
+        }
+      }
+    }
+
+    // 4. Dọn các bộ nhớ đệm ngắn hạn đã quá hạn
+    for (const map of [this._stationsCache, this._liveFlowCache, this._dtuCache, this._fastSupportCache, this._configListCache]) {
+      if (map instanceof Map) {
+        for (const [k, v] of map) {
+          if (v && v.expiresAt && v.expiresAt < now) {
+            map.delete(k);
+            cleaned++;
+          }
         }
       }
     }
@@ -196,6 +230,8 @@ class LiveCloudService {
         this.tokenToAccount = parsed.tokenToAccount || {};
         this.userCloudTokens = parsed.userCloudTokens || {};
         this.refreshTokens = parsed.refreshTokens || {};
+        this.userCloudUserIds = parsed.userCloudUserIds || {};
+        this.masterCloudUserId = parsed.masterCloudUserId || null;
         this.activeRefreshToken = parsed.activeRefreshToken || null;
         this.issuedSessions = parsed.issuedSessions || {};
       }
@@ -204,20 +240,60 @@ class LiveCloudService {
     }
   }
 
+  _serializeSessions() {
+    return {
+      tokenToAccount: this.tokenToAccount,
+      userCloudTokens: this.userCloudTokens,
+      refreshTokens: this.refreshTokens,
+      userCloudUserIds: this.userCloudUserIds || {},
+      masterCloudUserId: this.masterCloudUserId || null,
+      activeRefreshToken: this.activeRefreshToken,
+      issuedSessions: this.issuedSessions || {}
+    };
+  }
+
+  _mergeRemoteSessions(parsed) {
+    if (!parsed || typeof parsed !== 'object') return;
+    // Hợp nhất bổ sung để không xóa mất phiên vừa tạo cục bộ trên instance hiện tại
+    this.tokenToAccount = { ...(parsed.tokenToAccount || {}), ...(this.tokenToAccount || {}) };
+    this.userCloudTokens = { ...(parsed.userCloudTokens || {}), ...(this.userCloudTokens || {}) };
+    this.refreshTokens = { ...(parsed.refreshTokens || {}), ...(this.refreshTokens || {}) };
+    this.userCloudUserIds = { ...(parsed.userCloudUserIds || {}), ...(this.userCloudUserIds || {}) };
+    if (!this.masterCloudUserId && parsed.masterCloudUserId) this.masterCloudUserId = parsed.masterCloudUserId;
+    if (!this.activeRefreshToken && parsed.activeRefreshToken) this.activeRefreshToken = parsed.activeRefreshToken;
+    this.issuedSessions = { ...(parsed.issuedSessions || {}), ...(this.issuedSessions || {}) };
+  }
+
+  async initCloudSessions() {
+    if (!gcsStore.isEnabled()) return;
+    try {
+      const res = await gcsStore.downloadJson(GCS_SESSIONS_PATH);
+      if (res.loaded && res.data) {
+        this._mergeRemoteSessions(res.data);
+        try {
+          const dir = path.dirname(this.sessionFile);
+          if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(this.sessionFile, JSON.stringify(this._serializeSessions(), null, 2), 'utf8');
+        } catch (_) {}
+        console.log('☁️ [CloudSync] Đã khôi phục sessions.json từ Google Cloud Storage.');
+      } else if (res.notFound) {
+        await gcsStore.flushSave(GCS_SESSIONS_PATH, () => this._serializeSessions(), 'sessions.json');
+      }
+    } catch (e) {
+      console.warn('[LiveCloud] Không nạp được sessions.json từ GCS:', e.message);
+    }
+  }
+
   saveSessions() {
+    const payload = this._serializeSessions();
     try {
       const dir = path.dirname(this.sessionFile);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(this.sessionFile, JSON.stringify({
-        tokenToAccount: this.tokenToAccount,
-        userCloudTokens: this.userCloudTokens,
-        refreshTokens: this.refreshTokens,
-        activeRefreshToken: this.activeRefreshToken,
-        issuedSessions: this.issuedSessions || {}
-      }, null, 2), 'utf8');
+      fs.writeFileSync(this.sessionFile, JSON.stringify(payload, null, 2), 'utf8');
     } catch (e) {
       console.warn('[LiveCloud] Lỗi ghi sessions.json:', e.message);
     }
+    gcsStore.scheduleSaveJson(GCS_SESSIONS_PATH, () => this._serializeSessions(), 2000, 'sessions.json');
   }
 
   // ===== Phiên đăng nhập do CHÍNH server cấp (chỉ ghi khi đăng nhập/đăng ký/làm mới thành công) =====
@@ -339,10 +415,11 @@ class LiveCloudService {
     console.warn(`[LiveCloud Failover] Máy chủ [${prev}] gián đoạn. Tự động chuyển sang máy chủ dự phòng: [${this.baseUrl}]`);
     // Nếu endpoint phụ (siseli.com) không trả token, tự động quay lại primary sau 2 phút
     if (this.activeEndpointIndex !== 0) {
-      setTimeout(() => {
+      const recoveryTimer = setTimeout(() => {
         console.log('[LiveCloud] Auto-recovery: quay lại endpoint primary sau 2 phút');
         this.activeEndpointIndex = 0;
       }, 2 * 60 * 1000);
+      if (typeof recoveryTimer.unref === 'function') recoveryTimer.unref();
     }
   }
 
@@ -415,7 +492,7 @@ class LiveCloudService {
     return null;
   }
 
-  // Tự động làm mới và duy trì Token Cloud hợp lệ liên tục (hạn 2 tiếng)
+  // Tự động làm mới và duy trì Token Cloud hợp lệ liên tục (hạn 2 tiếng) — chống stampede đồng thời
   async getValidToken(forceRefresh = false) {
     const now = Date.now();
     // Token Cloud có thời hạn 2 tiếng (7200s). Nếu token còn hơn 5 phút và không ép làm mới -> tái sử dụng
@@ -423,54 +500,76 @@ class LiveCloudService {
       return this.activeToken;
     }
 
-    // 1. Thử dùng Refresh Token trước (cực nhanh ~100ms, không tốn mật khẩu, không bị rate-limit)
-    if (this.activeToken && this.activeRefreshToken) {
-      const refreshed = await this.refreshAccessToken(this.activeToken, this.activeRefreshToken);
-      if (refreshed?.accessToken) {
-        this.activeToken = refreshed.accessToken;
-        this.activeRefreshToken = refreshed.refreshToken || this.activeRefreshToken;
-        const expMs = Number(refreshed.accessTokenWillExpiredInMillis) || 7200000;
-        this.tokenExpiresAt = now + expMs;
-        this.saveSessions();
-        console.log(`[LiveCloud] Đã làm mới Master Token qua Refresh API: ${this.activeToken.substring(0, 15)}... (Hạn 2 tiếng, hết hạn lúc ${new Date(this.tokenExpiresAt).toLocaleTimeString('vi-VN')})`);
-        return this.activeToken;
-      }
+    if (this._masterTokenPromise) {
+      return await this._masterTokenPromise;
     }
 
-    // 2. Nếu không có refreshToken hoặc refresh thất bại -> Đăng nhập bằng MD5 password chuẩn APK Sun Wise
-    try {
-      const headers = {
-        'Content-Type': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'IOT-Time-Zone': 'Asia/Ho_Chi_Minh',
-        'Time-Zone': 'Asia/Ho_Chi_Minh',
-        'Accept-Language': 'vi',
-        'X-Helios-Provider': 'sunwise'
-      };
-
-      const res = await axios.post(
-        `${this.baseUrl}/login/account`,
-        { account: this.defaultAccount, password: toMd5(this.defaultPassword) },
-        { headers, timeout: 8000 }
-      );
-
-      if (res.data && res.data.code === 0 && res.data.data?.accessToken) {
-        this.activeToken = res.data.data.accessToken;
-        this.activeRefreshToken = res.data.data.refreshToken || null;
-        const expMs = Number(res.data.data.accessTokenWillExpiredInMillis) || 7200000;
-        this.tokenExpiresAt = now + expMs;
-        this.saveSessions();
-        console.log(`[LiveCloud] Đã cấp mới Master Token thành công: ${this.activeToken.substring(0, 15)}... (Hạn 2 tiếng, RefreshToken: ${this.activeRefreshToken ? 'OK' : 'None'})`);
-        return this.activeToken;
+    this._masterTokenPromise = (async () => {
+      const startedAt = Date.now();
+      // 1. Thử dùng Refresh Token trước (cực nhanh ~100ms, không tốn mật khẩu, không bị rate-limit)
+      if (this.activeToken && this.activeRefreshToken) {
+        const refreshed = await this.refreshAccessToken(this.activeToken, this.activeRefreshToken);
+        if (refreshed?.accessToken) {
+          this.activeToken = refreshed.accessToken;
+          this.activeRefreshToken = refreshed.refreshToken || this.activeRefreshToken;
+          const uid = refreshed.userId || refreshed.id || refreshed.iotUserId;
+          if (uid && /^\d+$/.test(String(uid))) {
+            this.masterCloudUserId = String(uid);
+            this.userCloudUserIds[String(this.defaultAccount).toLowerCase()] = String(uid);
+          }
+          const expMs = Number(refreshed.accessTokenWillExpiredInMillis) || 7200000;
+          this.tokenExpiresAt = startedAt + expMs;
+          this.saveSessions();
+          console.log(`[LiveCloud] Đã làm mới Master Token qua Refresh API: ${this.activeToken.substring(0, 15)}... (Hạn 2 tiếng, hết hạn lúc ${new Date(this.tokenExpiresAt).toLocaleTimeString('vi-VN')})`);
+          return this.activeToken;
+        }
       }
-    } catch (e) {
-      console.warn('[LiveCloud Auto-Login Error]:', e.message);
-    }
 
-    return this.activeToken;
+      // 2. Nếu không có refreshToken hoặc refresh thất bại -> Đăng nhập bằng MD5 password chuẩn APK Sun Wise
+      try {
+        const headers = {
+          'Content-Type': 'application/json',
+          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'IOT-Time-Zone': 'Asia/Ho_Chi_Minh',
+          'Time-Zone': 'Asia/Ho_Chi_Minh',
+          'Accept-Language': 'vi',
+          'X-Helios-Provider': 'sunwise'
+        };
+
+        const res = await axios.post(
+          `${this.baseUrl}/login/account`,
+          { account: this.defaultAccount, password: toMd5(this.defaultPassword) },
+          { headers, timeout: 8000 }
+        );
+
+        if (res.data && res.data.code === 0 && res.data.data?.accessToken) {
+          const d = res.data.data;
+          this.activeToken = d.accessToken;
+          this.activeRefreshToken = d.refreshToken || null;
+          const uid = d.userId || d.id || d.iotUserId;
+          if (uid && /^\d+$/.test(String(uid))) {
+            this.masterCloudUserId = String(uid);
+            this.userCloudUserIds[String(this.defaultAccount).toLowerCase()] = String(uid);
+          }
+          const expMs = Number(d.accessTokenWillExpiredInMillis) || 7200000;
+          this.tokenExpiresAt = Date.now() + expMs;
+          this.saveSessions();
+          console.log(`[LiveCloud] Đã cấp mới Master Token thành công: ${this.activeToken.substring(0, 15)}... (Hạn 2 tiếng, RefreshToken: ${this.activeRefreshToken ? 'OK' : 'None'})`);
+          return this.activeToken;
+        }
+      } catch (e) {
+        console.warn('[LiveCloud Auto-Login Error]:', e.message);
+      }
+
+      return this.activeToken;
+    })().finally(() => {
+      this._masterTokenPromise = null;
+    });
+
+    return await this._masterTokenPromise;
   }
 
-  // Tự động duy trì và làm mới Token Cloud cho bất kỳ tài khoản Đại Lý / User nào (Tự động phục hồi & Re-Auth)
+  // Tự động duy trì và làm mới Token Cloud cho bất kỳ tài khoản Đại Lý / User nào (chống stampede đồng thời)
   async getValidUserToken(account, forceRefresh = false) {
     if (!account) return await this.getValidToken();
     const accKey = String(account).trim().toLowerCase();
@@ -489,90 +588,105 @@ class LiveCloudService {
     const now = Date.now();
     if (!this.userTokensExpires) this.userTokensExpires = {};
     if (!this.refreshTokens) this.refreshTokens = {};
+    if (!this.userCloudUserIds) this.userCloudUserIds = {};
     const existing = this.userCloudTokens[accKey];
     if (!forceRefresh && existing && !existing.startsWith('demo_') && (this.userTokensExpires[accKey] || 0) > now + 180000) {
       return existing;
     }
 
-    // 2. Thử Refresh Token trước (chuẩn app Sun Wise, không gửi password, không bị chặn rate-limit)
-    const userRefreshToken = this.refreshTokens[accKey];
-    if (existing && userRefreshToken) {
-      const refreshed = await this.refreshAccessToken(existing, userRefreshToken);
-      if (refreshed?.accessToken) {
-        const freshUserToken = refreshed.accessToken;
-        this.refreshTokens[accKey] = refreshed.refreshToken || userRefreshToken;
-        const expMs = Number(refreshed.accessTokenWillExpiredInMillis) || 7200000;
-        this.userTokensExpires[accKey] = now + expMs;
-        this.setUserCloudToken(accKey, freshUserToken);
-        this.saveSessions();
-        console.log(`[LiveCloud Refresh Token]: Đã làm mới Token cho [${accKey}]: ${freshUserToken.substring(0, 12)}... (Hạn 2 tiếng)`);
-        return freshUserToken;
-      }
+    if (this._userTokenPromises.has(accKey)) {
+      return await this._userTokenPromises.get(accKey);
     }
 
-    // 3. Tìm thông tin tài khoản để tự động re-login vào Cloud Hãng (MD5 password chuẩn app)
-    const storedUser = deviceOwnership.data?.users?.[accKey];
-    let cloudPass = null;
-    if (storedUser?.cloudPassword) {
-      cloudPass = security.decryptSecret(storedUser.cloudPassword);
-    }
-    if (!cloudPass && storedUser?.zenoPassword) {
-      cloudPass = security.decryptSecret(storedUser.zenoPassword);
-    }
-    // Không đoán mật khẩu (trước đây thử '123456'): không có mật khẩu đã lưu => dùng cổng Master ở bước 4
-
-    const loginHeaders = {
-      'Content-Type': 'application/json',
-      'IOT-Time-Zone': 'Asia/Ho_Chi_Minh',
-      'Time-Zone': 'Asia/Ho_Chi_Minh',
-      'Accept-Language': 'vi',
-      'X-Helios-Provider': 'sunwise',
-      'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
-    };
-
-    // Thử MD5 password trước (chuẩn app Sun Wise) rồi plaintext fallback nếu cần
-    const tryPasses = cloudPass ? [toMd5(cloudPass)] : [];
-    if (cloudPass && cloudPass !== toMd5(cloudPass)) tryPasses.push(cloudPass);
-    const tryAccounts = [accKey, storedUser?.email, storedUser?.cellphone].filter(Boolean);
-
-    for (const loginAcc of tryAccounts) {
-      for (const p of tryPasses) {
-        if (!p) continue;
-        try {
-          const res = await axios.post(
-            `${this.baseUrl}/login/account`,
-            { account: loginAcc, password: p },
-            { headers: loginHeaders, timeout: 6000 }
-          );
-
-          if (res.data && res.data.code === 0 && res.data.data?.accessToken) {
-            const freshUserToken = res.data.data.accessToken;
-            if (res.data.data.refreshToken) {
-              this.refreshTokens[accKey] = res.data.data.refreshToken;
-            }
-            const expMs = Number(res.data.data.accessTokenWillExpiredInMillis) || 7200000;
-            this.userTokensExpires[accKey] = now + expMs;
-            this.setUserCloudToken(accKey, freshUserToken);
-            this.saveSessions();
-            console.log(`[LiveCloud Auto-Reauth]: Lấy Token mới từ Hãng cho [${accKey}]: ${freshUserToken.substring(0, 12)}... (Hạn 2 tiếng)`);
-            return freshUserToken;
-          }
-        } catch (e) {
-          // Bỏ qua thử tiếp
+    const promise = (async () => {
+      // 2. Thử Refresh Token trước (chuẩn app Sun Wise, không gửi password, không bị chặn rate-limit)
+      const userRefreshToken = this.refreshTokens[accKey];
+      if (existing && userRefreshToken) {
+        const refreshed = await this.refreshAccessToken(existing, userRefreshToken);
+        if (refreshed?.accessToken) {
+          const freshUserToken = refreshed.accessToken;
+          this.refreshTokens[accKey] = refreshed.refreshToken || userRefreshToken;
+          const uid = refreshed.userId || refreshed.id || refreshed.iotUserId;
+          if (uid && /^\d+$/.test(String(uid))) this.userCloudUserIds[accKey] = String(uid);
+          const expMs = Number(refreshed.accessTokenWillExpiredInMillis) || 7200000;
+          this.userTokensExpires[accKey] = Date.now() + expMs;
+          this.setUserCloudToken(accKey, freshUserToken);
+          this.saveSessions();
+          console.log(`[LiveCloud Refresh Token]: Đã làm mới Token cho [${accKey}]: ${freshUserToken.substring(0, 12)}... (Hạn 2 tiếng)`);
+          return freshUserToken;
         }
       }
-    }
 
-    // 4. KHÔNG còn dùng token Master thay thế: trước đây tài khoản nào không đăng nhập được Cloud
-    //    đều được cấp token Master => thấy toàn bộ trạm của tài khoản Master. Nay trả null => yêu cầu đăng nhập lại.
-    if (accKey === String(this.defaultAccount).toLowerCase()) return await this.getValidToken(forceRefresh);
-    console.warn(`[LiveCloud] Không lấy được token Sun Wise cho [${accKey}] — cần đăng nhập lại bằng mật khẩu Sun Wise.`);
-    return null;
+      // 3. Tìm thông tin tài khoản để tự động re-login vào Cloud Hãng (MD5 password chuẩn app)
+      const storedUser = deviceOwnership.data?.users?.[accKey];
+      let cloudPass = null;
+      if (storedUser?.cloudPassword) {
+        cloudPass = security.decryptSecret(storedUser.cloudPassword);
+      }
+      if (!cloudPass && storedUser?.zenoPassword) {
+        cloudPass = security.decryptSecret(storedUser.zenoPassword);
+      }
+
+      const loginHeaders = {
+        'Content-Type': 'application/json',
+        'IOT-Time-Zone': 'Asia/Ho_Chi_Minh',
+        'Time-Zone': 'Asia/Ho_Chi_Minh',
+        'Accept-Language': 'vi',
+        'X-Helios-Provider': 'sunwise',
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+      };
+
+      // Thử MD5 password trước (chuẩn app Sun Wise) rồi plaintext fallback nếu cần
+      const tryPasses = cloudPass ? [toMd5(cloudPass)] : [];
+      if (cloudPass && cloudPass !== toMd5(cloudPass)) tryPasses.push(cloudPass);
+      const tryAccounts = [accKey, storedUser?.email, storedUser?.cellphone].filter(Boolean);
+
+      for (const loginAcc of tryAccounts) {
+        for (const p of tryPasses) {
+          if (!p) continue;
+          try {
+            const res = await axios.post(
+              `${this.baseUrl}/login/account`,
+              { account: loginAcc, password: p },
+              { headers: loginHeaders, timeout: 6000 }
+            );
+
+            if (res.data && res.data.code === 0 && res.data.data?.accessToken) {
+              const d = res.data.data;
+              const freshUserToken = d.accessToken;
+              if (d.refreshToken) {
+                this.refreshTokens[accKey] = d.refreshToken;
+              }
+              const uid = d.userId || d.id || d.iotUserId;
+              if (uid && /^\d+$/.test(String(uid))) this.userCloudUserIds[accKey] = String(uid);
+              const expMs = Number(d.accessTokenWillExpiredInMillis) || 7200000;
+              this.userTokensExpires[accKey] = Date.now() + expMs;
+              this.setUserCloudToken(accKey, freshUserToken);
+              this.saveSessions();
+              console.log(`[LiveCloud Auto-Reauth]: Lấy Token mới từ Hãng cho [${accKey}]: ${freshUserToken.substring(0, 12)}... (Hạn 2 tiếng)`);
+              return freshUserToken;
+            }
+          } catch (e) {
+            // Bỏ qua thử tiếp
+          }
+        }
+      }
+
+      // 4. KHÔNG còn dùng token Master thay thế cho đại lý / người dùng cuối
+      if (accKey === String(this.defaultAccount).toLowerCase()) return await this.getValidToken(forceRefresh);
+      console.warn(`[LiveCloud] Không lấy được token Sun Wise cho [${accKey}] — cần đăng nhập lại bằng mật khẩu Sun Wise.`);
+      return null;
+    })().finally(() => {
+      this._userTokenPromises.delete(accKey);
+    });
+
+    this._userTokenPromises.set(accKey, promise);
+    return await promise;
   }
 
   // Đại lý vừa đăng nhập Sun Wise thành công: lưu (mã hóa) thông tin để server tự duy trì phiên Cloud
   // cho người dùng cuối của đại lý. Mật khẩu được mã hóa AES-GCM (utils/security.encryptSecret).
-  rememberDealerCloudLogin(account, { password = null, refreshToken = null, expiresInMs = 7200000, userName, email, cellphone } = {}) {
+  rememberDealerCloudLogin(account, { password = null, refreshToken = null, expiresInMs = 7200000, userName, email, cellphone, userId } = {}) {
     const acc = String(account || '').trim().toLowerCase();
     if (!acc) return;
     if (!deviceOwnership.data.users) deviceOwnership.data.users = {};
@@ -585,12 +699,16 @@ class LiveCloudService {
     if (userName && !u.userName) u.userName = userName;
     if (email && !u.email) u.email = email;
     if (cellphone && !u.cellphone) u.cellphone = cellphone;
+    if (userId && /^\d+$/.test(String(userId))) u.siseliUserId = String(userId);
     u.lastCloudLoginAt = new Date().toISOString();
     deviceOwnership.saveData();
     if (!this.refreshTokens) this.refreshTokens = {};
     if (!this.userTokensExpires) this.userTokensExpires = {};
+    if (!this.userCloudUserIds) this.userCloudUserIds = {};
     if (refreshToken) this.refreshTokens[acc] = refreshToken;
+    if (userId && /^\d+$/.test(String(userId))) this.userCloudUserIds[acc] = String(userId);
     this.userTokensExpires[acc] = Date.now() + (Number(expiresInMs) || 7200000);
+    this.invalidateStationsCache(acc);
     this.saveSessions();
   }
 
@@ -603,6 +721,16 @@ class LiveCloudService {
     // 0. Trạm đã thấy trong danh sách Cloud của một tài khoản Sun Wise (đại lý) => dùng đúng tài khoản đó
     const knownDealer = sId ? deviceOwnership.getStationDealer(sId) : null;
     if (knownDealer) return knownDealer;
+
+    // 0.5. Ánh xạ trực tiếp từ deviceId -> { stationId, ownerAccount } trong bộ nhớ đệm trạm sống
+    if (dId && this._deviceToStationOwner && this._deviceToStationOwner.has(dId)) {
+      const entry = this._deviceToStationOwner.get(dId);
+      if (entry?.stationId) {
+        const sd = deviceOwnership.getStationDealer(entry.stationId);
+        if (sd) return sd;
+      }
+      if (entry?.ownerAccount) return entry.ownerAccount;
+    }
     
     // 1. Tìm trong claimedDevices
     const matched = claimedDevices.find(cd => 
@@ -771,36 +899,59 @@ class LiveCloudService {
     return headers;
   }
 
-  // Batch check trạng thái trực tuyến DTU cho toàn bộ danh sách thiết bị
+  // Kiểm tra trạng thái DTU đơn lẻ có bộ nhớ đệm ngắn hạn (15 giây) để giảm tải vòng lặp 5s
+  async _getCachedDtuStatus(dtuId, headers = null) {
+    if (!dtuId) return null;
+    const clean = String(dtuId).trim();
+    if (!clean || clean.startsWith('DTU-')) return null;
+    const now = Date.now();
+    const cached = this._dtuCache.get(clean);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
+    }
+    try {
+      const activeHeaders = headers || this.getHeaders(await this.getValidToken());
+      const res = await axios.post(
+        `${this.baseUrl}/dtu/select/dtu/withDtuID?DtuID=${encodeURIComponent(clean)}`,
+        {},
+        { headers: activeHeaders, timeout: 3500 }
+      );
+      if (res?.data?.code === 0 && res.data.data) {
+        const d = res.data.data;
+        const normalized = {
+          ...d,
+          isOnline: Boolean(d.isOnline),
+          lastOnlineAt: d.lastOnlineAt || null,
+          rssi: d.rssi ?? 100
+        };
+        this._dtuCache.set(clean, { data: normalized, expiresAt: now + 15000 });
+        return normalized;
+      }
+    } catch (e) {
+      // ignore transient DTU lookup errors
+    }
+    return cached ? cached.data : null;
+  }
+
+  // Batch check trạng thái trực tuyến DTU cho toàn bộ danh sách thiết bị (chia sẻ cache 15s)
   async getBatchDtuStatus(dtuList) {
     if (!Array.isArray(dtuList) || dtuList.length === 0) return {};
     const results = {};
     const token = await this.getValidToken();
     const headers = this.getHeaders(token);
-    
-    await Promise.all(
-      dtuList.map(async (dtu) => {
-        if (!dtu) return;
-        try {
-          const res = await axios.post(
-            `${this.baseUrl}/dtu/select/dtu/withDtuID?DtuID=${dtu}`,
-            {},
-            { headers, timeout: 3500 }
-          );
-          if (res?.data?.code === 0 && res.data.data) {
-            results[dtu] = {
-              isOnline: Boolean(res.data.data.isOnline),
-              lastOnlineAt: res.data.data.lastOnlineAt,
-              rssi: res.data.data.rssi ?? 100
-            };
-          } else {
-            results[dtu] = { isOnline: false, lastOnlineAt: null, rssi: 0 };
-          }
-        } catch (e) {
-          results[dtu] = { isOnline: false, lastOnlineAt: null, rssi: 0 };
-        }
-      })
-    );
+
+    await mapWithConcurrency(dtuList.filter(Boolean), 6, async (dtu) => {
+      const info = await this._getCachedDtuStatus(dtu, headers);
+      if (info) {
+        results[dtu] = {
+          isOnline: Boolean(info.isOnline),
+          lastOnlineAt: info.lastOnlineAt,
+          rssi: info.rssi ?? 100
+        };
+      } else {
+        results[dtu] = { isOnline: false, lastOnlineAt: null, rssi: 0 };
+      }
+    });
     return results;
   }
 
@@ -1024,11 +1175,141 @@ class LiveCloudService {
     return all;
   }
 
-  // 1. Tự động lấy danh sách trạm & thiết bị ĐỘNG theo Token của từng User (Master Gateway Phục hồi tự động)
-  async getUserStationsAndDevices(userToken) {
+  invalidateStationsCache(account = null) {
+    if (!this._stationsCache) return;
+    if (!account) {
+      this._stationsCache.clear();
+      return;
+    }
+    const clean = String(account).trim().toLowerCase();
+    this._stationsCache.delete(clean);
+    // Cũng xóa cache tổng hợp nếu có liên quan tới người dùng cuối của đại lý này
+    for (const key of Array.from(this._stationsCache.keys())) {
+      if (key.includes(clean)) this._stationsCache.delete(key);
+    }
+  }
+
+  _cloneStationsWithSettings(list) {
+    return (list || []).map(st => {
+      const sIdStr = String(st.stationId);
+      const custom = systemSettings.getStationSettings(sIdStr);
+      const capVal = (custom && custom.installedCapacityKw !== undefined && custom.installedCapacityKw !== null && !isNaN(custom.installedCapacityKw))
+        ? parseFloat(custom.installedCapacityKw)
+        : (st.capacityKw || parseFloat(st.installedCapacity) || 12.0);
+      return {
+        ...st,
+        installedCapacity: `${capVal} kWp`,
+        capacityKw: capVal,
+        devices: Array.isArray(st.devices) ? st.devices.map(d => ({ ...d })) : []
+      };
+    });
+  }
+
+  _indexStationsOwner(stations, ownerAcc) {
+    if (!ownerAcc || !Array.isArray(stations)) return;
+    const cleanAcc = String(ownerAcc).trim().toLowerCase();
+    if (!cleanAcc || cleanAcc.startsWith('demo_') || deviceOwnership.getEndUser(cleanAcc)) return;
+    if (!this._deviceToStationOwner) this._deviceToStationOwner = new Map();
+    const role = deviceOwnership.getUserRole(cleanAcc);
+    const effectiveOwner = role.userType === 1 ? String(this.defaultAccount).toLowerCase() : cleanAcc;
+    for (const st of stations) {
+      const sId = String(st.stationId || '');
+      for (const dev of (st.devices || [])) {
+        if (dev?.deviceId) {
+          this._deviceToStationOwner.set(String(dev.deviceId), {
+            stationId: sId,
+            ownerAccount: effectiveOwner
+          });
+        }
+      }
+    }
+  }
+
+  // Quét danh sách trạm sống từ mọi tài khoản Đại lý / Chủ máy Sun Wise đã kết nối trên hệ thống (dành cho Master)
+  async getAllManagedDealerStations() {
+    const masterSet = new Set(['sungo.vn', 'sungo', 'admin', 'zeno_admin', 'master', 'root', 'admin@sungo.vn', String(this.defaultAccount || '').toLowerCase()]);
+    const candidates = new Set();
+
+    for (const dAcc of Object.values(deviceOwnership.data?.stationDealers || {})) {
+      const clean = String(dAcc || '').trim().toLowerCase();
+      if (clean && !masterSet.has(clean) && !clean.startsWith('demo_') && !deviceOwnership.isUserDeleted(clean)) {
+        candidates.add(clean);
+      }
+    }
+    for (const rAcc of Object.keys(this.refreshTokens || {})) {
+      const clean = String(rAcc || '').trim().toLowerCase();
+      if (clean && !masterSet.has(clean) && !clean.startsWith('demo_') && !clean.startsWith('zeno_token_') && !deviceOwnership.isUserDeleted(clean)) {
+        candidates.add(clean);
+      }
+    }
+    for (const [uAcc, uObj] of Object.entries(deviceOwnership.data?.users || {})) {
+      const clean = String(uAcc || '').trim().toLowerCase();
+      if (!clean || masterSet.has(clean) || clean.startsWith('demo_') || deviceOwnership.isUserDeleted(clean)) continue;
+      if (uObj?.lastCloudLoginAt || String(uObj?.cloudPassword || '').startsWith('enc$')) {
+        candidates.add(clean);
+      }
+    }
+
+    if (!this._invalidCloudAccounts) this._invalidCloudAccounts = new Map();
+    const now = Date.now();
+    const activeAccounts = [...candidates].filter(acc => {
+      const blockedUntil = this._invalidCloudAccounts.get(acc);
+      return !blockedUntil || blockedUntil < now;
+    });
+
+    const lists = await mapWithConcurrency(activeAccounts, 4, async (acc) => {
+      const tok = await this.getValidUserToken(acc).catch(() => null);
+      if (!tok) {
+        this._invalidCloudAccounts.set(acc, Date.now() + 15 * 60 * 1000);
+        return [];
+      }
+      this._invalidCloudAccounts.delete(acc);
+      const sessTok = sessionToken.issue(acc, 2);
+      this.setUserCloudToken(sessTok, tok);
+      const stList = await this.getUserStationsAndDevices(sessTok).catch(() => []);
+      return (stList || []).map(s => ({
+        ...s,
+        fromOwnCloud: false,
+        cloudOwnerAccount: acc
+      }));
+    });
+
+    const byStationId = new Map();
+    for (const arr of lists) {
+      for (const st of (arr || [])) {
+        if (!st?.stationId) continue;
+        const sId = String(st.stationId);
+        if (!byStationId.has(sId)) {
+          byStationId.set(sId, st);
+        }
+      }
+    }
+    return [...byStationId.values()];
+  }
+
+  // 1. Tự động lấy danh sách trạm & thiết bị ĐỘNG theo Token của từng User (có cache 45s + gộp request đồng thời)
+  async getUserStationsAndDevices(userToken, { forceRefresh = false } = {}) {
     if (!userToken) return [];
 
-    return this.callWithAutoRetry(async (token) => {
+    const resolvedAcc = this.getAccountFromToken(userToken);
+    const endUser = resolvedAcc ? deviceOwnership.getEndUser(resolvedAcc) : null;
+    const cacheKey = endUser?.dealerAccount
+      ? `dealer:${String(endUser.dealerAccount).toLowerCase()}`
+      : (resolvedAcc ? `acc:${resolvedAcc.toLowerCase()}` : (this.isRawCloudToken(userToken) ? `raw:${userToken}` : `tok:${userToken}`));
+
+    const now = Date.now();
+    if (!forceRefresh) {
+      const hit = this._stationsCache.get(cacheKey);
+      if (hit && hit.expiresAt > now) {
+        return this._cloneStationsWithSettings(hit.data);
+      }
+      if (this._stationsInFlight.has(cacheKey)) {
+        const shared = await this._stationsInFlight.get(cacheKey);
+        return this._cloneStationsWithSettings(shared);
+      }
+    }
+
+    const fetchPromise = this.callWithAutoRetry(async (token) => {
       if (!token) return [];
       const headers = this.getHeaders(token);
       
@@ -1056,10 +1337,14 @@ class LiveCloudService {
       const directDeviceList = (directDevRes?.data?.code === 0 ? directDevRes.data.data?.list : []) || [];
       const collectorList = (collectorRes?.data?.code === 0 ? collectorRes.data.data?.list : []) || [];
 
+      let resultStations = [];
+
       // 1. Nếu có danh sách trạm
       if (stationList.length > 0) {
-        const stationsWithDevices = await Promise.all(
-          stationList.map(async (st) => {
+        const stationsWithDevices = await mapWithConcurrency(
+          stationList,
+          6,
+          async (st) => {
             const sIdStr = String(st.id);
             let devices = [];
             try {
@@ -1122,22 +1407,20 @@ class LiveCloudService {
               ownerName: st.ownerName || st.contactPerson || 'Chủ trạm',
               devices: mappedDevices
             };
-          })
+          }
         );
-        // Ghi nhớ trạm thuộc đại lý nào (để người dùng cuối của đại lý đọc bằng đúng tài khoản Sun Wise)
-        const ownerAcc = this.getAccountFromToken(userToken);
+        resultStations = stationsWithDevices.filter(Boolean);
+        // Ghi nhớ trạm thuộc đại lý nào (để người dùng cuối của đại lý và Master đọc bằng đúng tài khoản Sun Wise)
+        const ownerAcc = endUser?.dealerAccount || resolvedAcc;
         if (ownerAcc && !deviceOwnership.getEndUser(ownerAcc) && deviceOwnership.getUserRole(ownerAcc).userType === 2) {
-          stationsWithDevices.forEach(st => deviceOwnership.rememberStationDealer(st.stationId, ownerAcc));
+          resultStations.forEach(st => deviceOwnership.rememberStationDealer(st.stationId, ownerAcc));
           deviceOwnership.flushStationDealers();
         }
-        return stationsWithDevices;
-      }
-
-      // 2. Nếu không có trạm nhưng tài khoản có thiết bị / collector trực tiếp
-      if (directDeviceList.length > 0) {
-        // Mã trạm ỔN ĐỊNH theo thiết bị (trước đây ST-<thời gian> đổi mỗi lần gọi => không gán quyền được)
+        this._indexStationsOwner(resultStations, ownerAcc);
+      } else if (directDeviceList.length > 0) {
+        // 2. Nếu không có trạm nhưng tài khoản có thiết bị / collector trực tiếp
         const synthStationId = `ST-${directDeviceList[0]?.id || directDeviceList[0]?.deviceId || 'NODEV'}`;
-        return [{
+        resultStations = [{
           stationId: synthStationId,
           fromOwnCloud: true,
           stationName: `Trạm Năng Lượng ${directDeviceList[0]?.name || 'Zeno'}`,
@@ -1156,13 +1439,24 @@ class LiveCloudService {
             machineType: d.deviceSortKey || 'MEGA-ECO'
           }))
         }];
+        this._indexStationsOwner(resultStations, endUser?.dealerAccount || resolvedAcc);
       }
 
-      return [];
+      const ttlMs = resultStations.length > 0 ? 45000 : (stationRes?.data?.code === 0 ? 10000 : 0);
+      if (ttlMs > 0) {
+        this._stationsCache.set(cacheKey, { data: resultStations, expiresAt: Date.now() + ttlMs });
+      }
+      return resultStations;
     }, userToken).catch(e => {
       console.warn('[getUserStationsAndDevices Warn]:', e.message);
       return [];
+    }).finally(() => {
+      this._stationsInFlight.delete(cacheKey);
     });
+
+    this._stationsInFlight.set(cacheKey, fetchPromise);
+    const finalList = await fetchPromise;
+    return this._cloneStationsWithSettings(finalList);
   }
 
   // Tra cứu trạm và thiết bị trực tiếp từ máy chủ hãng bằng Mã DTU (Collector DtuID)
@@ -1222,68 +1516,218 @@ class LiveCloudService {
     return null;
   }
 
-  // 2. Lấy dữ liệu Realtime 100% THẬT TỪ SERVER HÃNG
-  async getLiveEnergyFlowForUser(userToken, requestedStationId = null) {
+  async _resolveStationAndDeviceForUser(userToken, requestedStationId = null, requestedDeviceId = null) {
+    const accLower = String(this.getAccountFromToken(userToken) || '').toLowerCase().trim();
+    const roleInfo = deviceOwnership.getUserRole(accLower);
+    const isMaster = roleInfo.userType === 1;
+    const isDealer = roleInfo.userType === 2 && !roleInfo.isEndUser;
+
+    let userStations = await this.getUserStationsAndDevices(userToken);
+    if (!Array.isArray(userStations)) userStations = [];
+
+    if (isMaster) {
+      const dealerStations = await this.getAllManagedDealerStations();
+      for (const dst of dealerStations) {
+        if (!dst?.stationId || deviceOwnership.isStationDeleted(dst.stationId)) continue;
+        if (!userStations.some(s => String(s.stationId) === String(dst.stationId))) {
+          userStations.push(dst);
+        }
+      }
+    }
+
+    userStations = userStations.filter(s => !deviceOwnership.isStationDeleted(s.stationId));
+
+    const claimedDevices = Object.values(deviceOwnership.data?.devices || {});
+    claimedDevices.forEach(d => {
+      const sName = d.stationName || `Trạm Inverter ${d.serialNumber}`;
+      const sId = String(d.stationId || d.deviceId);
+      if (deviceOwnership.isStationDeleted(sId)) return;
+      if (
+        deviceOwnership.isDeviceDeleted(d.deviceId, isDealer ? accLower : null) ||
+        deviceOwnership.isDeviceDeleted(d.serialNumber, isDealer ? accLower : null) ||
+        deviceOwnership.isDeviceDeleted(d.dtuCode, isDealer ? accLower : null)
+      ) {
+        return;
+      }
+
+      let st = userStations.find(s => String(s.stationId) === sId);
+      if (!st) {
+        st = {
+          stationId: sId,
+          stationName: sName,
+          installedCapacity: '12.0 kWp',
+          devices: []
+        };
+        userStations.push(st);
+      }
+      if (!st.devices.some(dev => String(dev.deviceId) === String(d.deviceId) || (d.serialNumber && dev.serialNumber === d.serialNumber))) {
+        st.devices.push({
+          deviceId: String(d.deviceId),
+          deviceName: d.deviceName || 'Inverter',
+          serialNumber: d.serialNumber || '',
+          dtuCode: d.dtuCode || '',
+          ratedPowerKw: parseFloat(d.ratedPowerKw || 12.0),
+          isOnline: d.status !== 'OFFLINE'
+        });
+      }
+    });
+
+    userStations.forEach(st => {
+      if (Array.isArray(st.devices)) {
+        st.devices = st.devices.filter(dev =>
+          !deviceOwnership.isDeviceDeleted(dev.deviceId, isDealer ? accLower : null) &&
+          !deviceOwnership.isDeviceDeleted(dev.serialNumber, isDealer ? accLower : null) &&
+          !deviceOwnership.isDeviceDeleted(dev.dtuCode, isDealer ? accLower : null)
+        );
+      }
+    });
+
+    userStations = this.filterStationsForUser(userStations, userToken);
+
+    let currentStation = null;
+    let requestedDevice = null;
+    const reqSt = requestedStationId ? String(requestedStationId).trim() : '';
+    const reqDev = requestedDeviceId ? String(requestedDeviceId).trim() : '';
+
+    if (userStations.length > 0) {
+      if (reqSt) {
+        currentStation = userStations.find(s => String(s.stationId) === reqSt) || null;
+        if (!currentStation) {
+          currentStation = userStations.find(s => (s.devices || []).some(d => String(d.deviceId) === reqSt || String(d.serialNumber) === reqSt)) || null;
+          requestedDevice = currentStation?.devices?.find(d => String(d.deviceId) === reqSt || String(d.serialNumber) === reqSt) || null;
+        }
+        if (currentStation && reqDev) {
+          const explicitDev = (currentStation.devices || []).find(d => String(d.deviceId) === reqDev || String(d.serialNumber) === reqDev);
+          if (explicitDev) requestedDevice = explicitDev;
+        }
+      } else if (reqDev) {
+        currentStation = userStations.find(s => (s.devices || []).some(d => String(d.deviceId) === reqDev || String(d.serialNumber) === reqDev)) || null;
+        requestedDevice = currentStation?.devices?.find(d => String(d.deviceId) === reqDev || String(d.serialNumber) === reqDev) || null;
+      } else {
+        currentStation = userStations[0];
+      }
+    }
+
+    return { userStations, currentStation, requestedDevice };
+  }
+
+  async _fetchDeviceTelemetryBundle(targetDeviceId, targetStationId, cleanDtu, tokenCandidates, projectOwnerAcc) {
+    const cacheKey = `${targetDeviceId}|${targetStationId}`;
+    const now = Date.now();
+    if (!process.env.NODE_TEST_CONTEXT && process.env.NODE_ENV !== 'test') {
+      const hit = this._liveFlowCache.get(cacheKey);
+      if (hit && hit.expiresAt > now) {
+        return hit.data;
+      }
+    }
+    if (this._liveFlowInFlight.has(cacheKey)) {
+      return await this._liveFlowInFlight.get(cacheKey);
+    }
+
+    const p = (async () => {
+      let latestStateRes = null;
+      let flowRes = null;
+      let stationDetailsRes = null;
+      let dtuData = null;
+
+      for (const tCandidate of tokenCandidates) {
+        const candidateHeaders = this.getHeaders(tCandidate);
+        const calls = [];
+
+        if (targetDeviceId && !targetDeviceId.startsWith('DEV-')) {
+          calls.push(
+            this._safeApiCall(axios.get(`${this.baseUrl}/remote/device/state/latest?deviceId=${encodeURIComponent(targetDeviceId)}&dataSource=1&_t=${Date.now()}`, { headers: candidateHeaders, timeout: 8000 }))
+              .then(r => { if (r?.data?.code === 0 && r.data.data?.fields) latestStateRes = r; })
+          );
+          calls.push(
+            this._safeApiCall(axios.get(`${this.baseUrl}/deviceState/simple/energy/flow/v1?deviceId=${encodeURIComponent(targetDeviceId)}`, { headers: candidateHeaders, timeout: 6000 }))
+              .then(r => { if (r?.data?.code === 0 && r.data.data) flowRes = r; })
+          );
+        }
+
+        if (targetStationId && !targetStationId.startsWith('ST-') && !stationDetailsRes) {
+          calls.push(
+            this._safeApiCall(axios.get(`${this.baseUrl}/station/details?stationId=${encodeURIComponent(targetStationId)}&_t=${Date.now()}`, { headers: candidateHeaders, timeout: 6000 }))
+              .then(r => { if (r?.data?.code === 0 && r.data.data) stationDetailsRes = r; })
+          );
+        }
+
+        if (cleanDtu && !dtuData) {
+          calls.push(
+            this._getCachedDtuStatus(cleanDtu, candidateHeaders)
+              .then(d => { if (d) dtuData = d; })
+          );
+        }
+
+        await Promise.all(calls);
+        if (latestStateRes && Object.keys(latestStateRes?.data?.data?.fields || {}).length > 0) {
+          break;
+        }
+      }
+
+      if ((!latestStateRes || Object.keys(latestStateRes?.data?.data?.fields || {}).length === 0) && projectOwnerAcc) {
+        try {
+          const freshProjectToken = await this.getValidUserToken(projectOwnerAcc, true);
+          if (freshProjectToken) {
+            const freshHeaders = this.getHeaders(freshProjectToken);
+            const retryCalls = [];
+            if (targetDeviceId && !targetDeviceId.startsWith('DEV-')) {
+              retryCalls.push(
+                this._safeApiCall(
+                  axios.get(`${this.baseUrl}/remote/device/state/latest?deviceId=${encodeURIComponent(targetDeviceId)}&dataSource=1&_t=${Date.now()}`, { headers: freshHeaders, timeout: 8000 })
+                ).then(r => { if (r?.data?.code === 0 && r.data.data?.fields) latestStateRes = r; })
+              );
+            }
+            if (targetStationId && !targetStationId.startsWith('ST-') && !stationDetailsRes) {
+              retryCalls.push(
+                this._safeApiCall(
+                  axios.get(`${this.baseUrl}/station/details?stationId=${encodeURIComponent(targetStationId)}&_t=${Date.now()}`, { headers: freshHeaders, timeout: 6000 })
+                ).then(r => { if (r?.data?.code === 0 && r.data.data) stationDetailsRes = r; })
+              );
+            }
+            await Promise.all(retryCalls);
+          }
+        } catch (e) {}
+      }
+
+      const bundle = { latestStateRes, flowRes, stationDetailsRes, dtuData };
+      if (!process.env.NODE_TEST_CONTEXT && process.env.NODE_ENV !== 'test') {
+        this._liveFlowCache.set(cacheKey, { data: bundle, expiresAt: Date.now() + 1200 });
+      }
+      return bundle;
+    })().finally(() => {
+      this._liveFlowInFlight.delete(cacheKey);
+    });
+
+    this._liveFlowInFlight.set(cacheKey, p);
+    return await p;
+  }
+
+  // 2. Lấy dữ liệu Realtime 100% THẬT TỪ SERVER HÃNG (hỗ trợ đa Inverter theo requestedDeviceId)
+  async getLiveEnergyFlowForUser(userToken, requestedStationId = null, requestedDeviceId = null) {
     return this.callWithAutoRetry(async (token) => {
-      const headers = this.getHeaders(token);
-      let userStations = await this.getUserStationsAndDevices(userToken);
-      if (!userStations) userStations = [];
+      const { userStations, currentStation, requestedDevice } = await this._resolveStationAndDeviceForUser(
+        userToken,
+        requestedStationId,
+        requestedDeviceId
+      );
 
-      // Merge additional claimed devices
-      const claimedDevices = Object.values(deviceOwnership.data?.devices || {});
-      claimedDevices.forEach(d => {
-        const sName = d.stationName || `Trạm Inverter ${d.serialNumber}`;
-        const sId = String(d.stationId || d.deviceId);
-        // TÌM TRẠM THEO MÃ TRẠM (STATION ID) DUY NHẤT - TUYỆT ĐỐI KHÔNG TÌM THEO TÊN TRẠM
-        let st = userStations.find(s => String(s.stationId) === sId);
-        if (!st) {
-          st = {
-            stationId: sId,
-            stationName: sName,
-            installedCapacity: '12.0 kWp',
-            devices: []
-          };
-          userStations.push(st);
-        }
-        if (!st.devices.some(dev => String(dev.deviceId) === String(d.deviceId) || dev.serialNumber === d.serialNumber)) {
-          st.devices.push({
-            deviceId: String(d.deviceId),
-            deviceName: d.deviceName || 'Inverter',
-            serialNumber: d.serialNumber || '',
-            dtuCode: d.dtuCode || '',
-            isOnline: d.status !== 'OFFLINE'
-          });
-        }
-      });
-
-      userStations = this.filterStationsForUser(userStations, userToken);
-
-      let currentStation = null;
-      let requestedDevice = null;
-      if (userStations && userStations.length > 0) {
-        if (requestedStationId) {
-          const req = String(requestedStationId);
-          currentStation = userStations.find(s => String(s.stationId) === req);
-          if (!currentStation) {
-            currentStation = userStations.find(s => (s.devices || []).some(d => String(d.deviceId) === req || String(d.serialNumber) === req));
-            requestedDevice = currentStation?.devices?.find(d => String(d.deviceId) === req || String(d.serialNumber) === req) || null;
-          }
-          // KHÔNG tự động chuyển sang trạm khác khi không tìm thấy trạm được yêu cầu
-          // (trước đây lấy userStations[0] => hiển thị nhầm số liệu của trạm khác)
-          if (!currentStation) {
-            return {
-              source: 'MANUFACTURER_CLOUD_SERVER',
-              notFound: true,
-              stationId: req,
-              stationName: 'Không tìm thấy trạm hoặc không có quyền truy cập',
-              allUserStations: userStations.map(s => ({ stationId: s.stationId, stationName: s.stationName, installedCapacity: s.installedCapacity, devices: s.devices || [] })),
-              isOnline: false,
-              hasData: false
-            };
-          }
-        } else {
-          currentStation = userStations[0];
-        }
+      if ((requestedStationId || requestedDeviceId) && !currentStation) {
+        return {
+          source: 'MANUFACTURER_CLOUD_SERVER',
+          notFound: true,
+          stationId: String(requestedStationId || requestedDeviceId || ''),
+          stationName: 'Không tìm thấy trạm hoặc không có quyền truy cập',
+          allUserStations: userStations.map(s => ({
+            stationId: s.stationId,
+            stationName: s.stationName,
+            installedCapacity: s.installedCapacity,
+            permission: s.permission || undefined,
+            devices: s.devices || []
+          })),
+          isOnline: false,
+          hasData: false
+        };
       }
 
       if (!currentStation || !currentStation.devices || currentStation.devices.length === 0) {
@@ -1295,7 +1739,9 @@ class LiveCloudService {
           allUserStations: userStations ? userStations.map(s => ({
             stationId: s.stationId,
             stationName: s.stationName,
-            installedCapacity: s.installedCapacity
+            installedCapacity: s.installedCapacity,
+            permission: s.permission || undefined,
+            devices: s.devices || []
           })) : [],
           deviceId: '',
           deviceName: 'Chưa có thiết bị',
@@ -1303,77 +1749,29 @@ class LiveCloudService {
           dtuCode: '',
           isOnline: false,
           hasData: false,
-          // Không có thiết bị => không có số đo. null để giao diện hiển thị "--" thay vì số giả
           pvPower: null, pv1Power: null, pv2Power: null, gridPower: null, batteryPower: null,
-          batterySoc: null, backupPower: null, loadPower: null, gridVoltage: null, gridFreq: null,
-          batteryVoltage: null, temperature: null, tempF: null
+          batterySoc: null, backupPower: null, loadPower: null, totalLoadPower: null,
+          gridVoltage: null, gridFreq: null, batteryVoltage: null, temperature: null, tempF: null,
+          todayEnergyKwh: null, totalEnergyKwh: null
         };
       }
 
       const currentDevice = requestedDevice || currentStation.devices[0];
-
-      // ⚡ TỰ ĐỘNG LẤY TOKEN MỚI NHẤT DÀNH RIÊNG CHO DỰ ÁN NÀY (BẰNG USER & MẬT KHẨU GỐC CỦA DỰ ÁN)
       const targetStationId = String(currentStation.stationId || '');
       const targetDeviceId = String(currentDevice.deviceId || '');
+      const cleanDtu = currentDevice.dtuCode || '';
 
-      const projectOwnerAcc = this.getStationOwnerAccount(targetStationId, targetDeviceId);
-      const projectToken = await this.getValidUserToken(projectOwnerAcc, false);
-      const tokenCandidates = [projectToken, token].filter(Boolean);
+      const projectOwnerAcc = currentStation.cloudOwnerAccount || this.getStationOwnerAccount(targetStationId, targetDeviceId);
+      const projectToken = projectOwnerAcc ? await this.getValidUserToken(projectOwnerAcc, false) : null;
+      const tokenCandidates = [...new Set([projectToken, token].filter(Boolean))];
 
-      let latestStateRes = null;
-      let flowRes = null;
-      let stationDetailsRes = null;
-
-      // Thử lần lượt các token hợp lệ (token dự án trước, token người dùng sau)
-      for (const tCandidate of tokenCandidates) {
-        const candidateHeaders = this.getHeaders(tCandidate);
-        const calls = [];
-        
-        if (targetDeviceId && !targetDeviceId.startsWith('DEV-')) {
-          // Gọi đồng thời Latest State và Simple Energy Flow từ máy chủ Sun Wise
-          calls.push(
-            this._safeApiCall(axios.get(`${this.baseUrl}/remote/device/state/latest?deviceId=${targetDeviceId}&dataSource=1&_t=${Date.now()}`, { headers: candidateHeaders, timeout: 8000 }))
-              .then(r => { if (r?.data?.code === 0 && r.data.data?.fields) latestStateRes = r; })
-          );
-          calls.push(
-            this._safeApiCall(axios.get(`${this.baseUrl}/deviceState/simple/energy/flow/v1?deviceId=${targetDeviceId}`, { headers: candidateHeaders, timeout: 6000 }))
-              .then(r => { if (r?.data?.code === 0 && r.data.data) flowRes = r; })
-          );
-        }
-
-        if (targetStationId && !targetStationId.startsWith('ST-')) {
-          calls.push(
-            this._safeApiCall(axios.get(`${this.baseUrl}/station/details?stationId=${targetStationId}&_t=${Date.now()}`, { headers: candidateHeaders, timeout: 6000 }))
-              .then(r => { if (r?.data?.code === 0 && r.data.data) stationDetailsRes = r; })
-          );
-        }
-
-        await Promise.all(calls);
-        // Chỉ dừng khi đã lấy được dữ liệu viễn trắc thật (fields của Inverter)
-        if (latestStateRes && Object.keys(latestStateRes?.data?.data?.fields || {}).length > 0) {
-          break;
-        }
-      }
-
-      // Nếu chưa lấy được fields (có thể do token trong cache bị lỗi 20210 hoặc hết hạn), ép lấy token tươi của chủ trạm
-      if ((!latestStateRes || Object.keys(latestStateRes?.data?.data?.fields || {}).length === 0) && projectOwnerAcc) {
-        try {
-          const freshProjectToken = await this.getValidUserToken(projectOwnerAcc, true);
-          if (freshProjectToken) {
-            const freshHeaders = this.getHeaders(freshProjectToken);
-            if (targetDeviceId && !targetDeviceId.startsWith('DEV-')) {
-              const retryRes = await this._safeApiCall(
-                axios.get(`${this.baseUrl}/remote/device/state/latest?deviceId=${targetDeviceId}&dataSource=1&_t=${Date.now()}`, { headers: freshHeaders, timeout: 8000 })
-              );
-              if (retryRes?.data?.code === 0 && retryRes.data.data?.fields) {
-                latestStateRes = retryRes;
-              }
-            }
-          }
-        } catch (e) {
-          // ignore
-        }
-      }
+      const { latestStateRes, flowRes, stationDetailsRes, dtuData } = await this._fetchDeviceTelemetryBundle(
+        targetDeviceId,
+        targetStationId,
+        cleanDtu,
+        tokenCandidates,
+        projectOwnerAcc
+      );
 
       const rawFlow = flowRes?.data?.data;
       const rawState = latestStateRes?.data?.data;
@@ -1413,18 +1811,6 @@ class LiveCloudService {
       }
 
       // ---- Thời điểm số liệu & trạng thái trực tuyến ----
-      // 4. Kiểm tra DTU để lấy thông tin kết nối thực tế
-      let dtuData = null;
-      const cleanDtu = currentDevice.dtuCode || '';
-      if (cleanDtu) {
-        try {
-          const dtuRes = await axios.post(`${this.baseUrl}/dtu/select/dtu/withDtuID?DtuID=${cleanDtu}`, {}, { headers: this.getHeaders(token), timeout: 4000 });
-          if (dtuRes?.data?.code === 0 && dtuRes.data.data) {
-            dtuData = dtuRes.data.data;
-          }
-        } catch (e) {}
-      }
-
       const dataTimeMs = parseCloudTime(rawState?.time) ?? parseCloudTime(rawFlow?.deviceAttributeState?.time) ?? parseCloudTime(dtuData?.lastOnlineAt);
       const isStale = dataTimeMs !== null ? (Date.now() - dataTimeMs > STALE_MS) : !hasFields;
       // Trực tuyến = có số liệu MỚI (không cũ hơn 15 phút), hoặc DTU báo online
@@ -1435,23 +1821,36 @@ class LiveCloudService {
 
       const batteryCurrent = r.batteryCurrent;
 
-      // 3. Sản lượng thật
-      const todayRealPvEnergy = r.todayPvKwh ?? toNum(stationDetails?.dailyProducedQuantity);
-      const totalRealEnergy = r.totalPvKwh ?? toNum(stationDetails?.totalProducedQuantity);
+      // 3. Sản lượng thật: trên MEGA-ECO (pvInverter), pvGeneratedEnergyOfDay thường trả 0 hoặc số nguyên làm tròn thô,
+      // trong khi stationDetails.dailyProducedQuantity trả đúng số thập phân (vd 8.829, 14.315 kWh).
+      const isMultiInverterSingleView = (currentStation.devices || []).length > 1 && Boolean(requestedDevice);
+      const stationDailyKwh = toNum(stationDetails?.dailyProducedQuantity);
+      const stationTotalKwh = toNum(stationDetails?.totalProducedQuantity);
+      const todayRealPvEnergy = (isMultiInverterSingleView && r.todayPvKwh !== null && r.todayPvKwh > 0)
+        ? r.todayPvKwh
+        : ((stationDailyKwh !== null && (stationDailyKwh > 0 || !r.todayPvKwh))
+          ? stationDailyKwh
+          : (r.todayPvKwh ?? stationDailyKwh));
+      const totalRealEnergy = (isMultiInverterSingleView && r.totalPvKwh !== null && r.totalPvKwh > 0)
+        ? r.totalPvKwh
+        : ((stationTotalKwh !== null && (stationTotalKwh > 0 || !r.totalPvKwh))
+          ? stationTotalKwh
+          : (r.totalPvKwh ?? stationTotalKwh));
 
-      // 4. Nhiệt độ máy: ưu tiên số đo phần cứng (nếu > 0). Nếu máy không gắn cảm biến NTC (như MEGA-ECO báo 0°C),
-      // tự động tính toán nhiệt độ hoạt động thực tế từ nhiệt độ môi trường vị trí trạm (Open-Meteo) + độ tăng nhiệt tản nhiệt theo công suất phát PV.
-      let finalTempC = tempC;
-      if (finalTempC === null || finalTempC <= 0) {
+      // 4. Nhiệt độ máy:
+      // - Nếu có cảm biến NTC phần cứng (> 0°C): dùng số đo phần cứng.
+      // - Nếu ngoại tuyến và không có NTC: trả null (--°C) để trung thực, không bịa nhiệt độ.
+      // - Nếu trực tuyến mà không có NTC (MEGA-ECO báo 0°C): nội suy từ nhiệt độ môi trường vị trí trạm + tải thực tế.
+      let finalTempC = (tempC !== null && tempC > 0) ? tempC : null;
+      if (finalTempC === null && isOnline) {
         const lat = stationDetails?.latitude || 10.8331;
         const lon = stationDetails?.longitude || 106.763;
         const ambient = await this.getAmbientTemperature(lat, lon);
-        if (isOnline) {
-          const deltaHeat = Math.max(2.5, ((totalPvWatts || 0) / 6000) * 11.5);
-          finalTempC = Number((ambient + deltaHeat).toFixed(1));
-        } else {
-          finalTempC = Number(ambient.toFixed(1));
-        }
+        const ratedWatts = Math.max(2000, (parseFloat(currentDevice.ratedPowerKw) || 6.0) * 1000);
+        const activeWatts = Math.max(totalPvWatts || 0, Math.abs(batWatts || 0), totalLoadWatts || 0, backupWatts || 0);
+        const loadRatio = Math.min(1.5, Math.max(0, activeWatts / ratedWatts));
+        const deltaHeat = Math.min(18.0, Math.max(2.5, 2.5 + loadRatio * 11.5));
+        finalTempC = Number((ambient + deltaHeat).toFixed(1));
       }
 
       return {
@@ -1576,51 +1975,13 @@ class LiveCloudService {
   }
 
   // 3. Thống kê năng lượng & Biểu đồ Ngày / Tháng / Năm TÍCH PHÂN 100% TỪ ĐỒ THỊ CÔNG SUẤT HÃNG
-  async getEnergyStatistics(userToken, stationId, scope = 'MONTH', timeString = null) {
+  async getEnergyStatistics(userToken, stationId, scope = 'MONTH', timeString = null, deviceId = null) {
     return this.callWithAutoRetry(async (token) => {
-      let userStations = await this.getUserStationsAndDevices(userToken);
-      if (!userStations) userStations = [];
-
-      const claimedDevices = Object.values(deviceOwnership.data?.devices || {});
-      claimedDevices.forEach(d => {
-        const sName = d.stationName || `Trạm Inverter ${d.serialNumber}`;
-        const sId = String(d.stationId || d.deviceId);
-        // TÌM TRẠM THEO MÃ TRẠM (STATION ID) DUY NHẤT - TUYỆT ĐỐI KHÔNG TÌM THEO TÊN TRẠM
-        let st = userStations.find(s => String(s.stationId) === sId);
-        if (!st) {
-          st = {
-            stationId: sId,
-            stationName: sName,
-            installedCapacity: '12.0 kWp',
-            devices: []
-          };
-          userStations.push(st);
-        }
-        if (!st.devices.some(dev => String(dev.deviceId) === String(d.deviceId) || dev.serialNumber === d.serialNumber)) {
-          st.devices.push({
-            deviceId: String(d.deviceId),
-            deviceName: d.deviceName || 'Inverter',
-            serialNumber: d.serialNumber || '',
-            dtuCode: d.dtuCode || '',
-            isOnline: d.status !== 'OFFLINE'
-          });
-        }
-      });
-
-      userStations = this.filterStationsForUser(userStations, userToken);
-
-      let currentStation = null;
-      let requestedDevice = null;
-      if (stationId) {
-        const req = String(stationId);
-        currentStation = userStations.find(s => String(s.stationId) === req);
-        if (!currentStation) {
-          currentStation = userStations.find(s => (s.devices || []).some(d => String(d.deviceId) === req || String(d.serialNumber) === req));
-          requestedDevice = currentStation?.devices?.find(d => String(d.deviceId) === req || String(d.serialNumber) === req) || null;
-        }
-      } else {
-        currentStation = userStations[0] || null;
-      }
+      const { currentStation, requestedDevice } = await this._resolveStationAndDeviceForUser(
+        userToken,
+        stationId,
+        deviceId
+      );
       const targetStationId = currentStation?.stationId;
       const targetDeviceId = (requestedDevice || currentStation?.devices?.[0])?.deviceId;
 
@@ -2093,11 +2454,161 @@ class LiveCloudService {
     if (changed) this.saveDeviceConfigs();
   }
 
+  // Chọn đúng Cloud token cho các thao tác đọc/ghi cấu hình & fast-report theo vai trò:
+  // - Master (userType 1): tự động dùng token Sun Wise của đại lý sở hữu trạm để không bị lỗi 20210 "no rights".
+  // - Đại lý (userType 2): mặc định dùng chính token Sun Wise của đại lý (đảm bảo cách ly quyền giữa các đại lý),
+  //   chỉ mượn token chủ trạm gốc khi Master đã gán/chia sẻ tường minh thiết bị đó cho đại lý trong deviceOwnership.
+  // - Người dùng cuối (userType 3): dùng token đại lý cấp trên do callWithAutoRetry giải quyết (sau khi route đã kiểm quyền).
+  async _resolveDeviceCloudAuth(userToken, fallbackToken, deviceId, stationId = null) {
+    const callerAcc = String(this.getAccountFromToken(userToken) || '').toLowerCase().trim();
+    const role = callerAcc ? deviceOwnership.getUserRole(callerAcc) : { userType: 1, isEndUser: false };
+
+    if (!userToken || role.userType === 1) {
+      let ownerAcc = this.getStationOwnerAccount(stationId, deviceId);
+      if (!ownerAcc && deviceId) {
+        await this.getAllManagedDealerStations().catch(() => []);
+        ownerAcc = this.getStationOwnerAccount(stationId, deviceId);
+      }
+      if (ownerAcc) {
+        const projTok = await this.getValidUserToken(ownerAcc, false);
+        if (projTok) {
+          return { token: projTok, headers: this.getHeaders(projTok), account: ownerAcc };
+        }
+      }
+      return { token: fallbackToken, headers: this.getHeaders(fallbackToken), account: callerAcc || 'sungo.vn' };
+    }
+
+    if (role.isEndUser) {
+      return { token: fallbackToken, headers: this.getHeaders(fallbackToken), account: String(role.dealerAccount || callerAcc).toLowerCase() };
+    }
+
+    if (deviceId) {
+      const idStr = String(deviceId);
+      const dObj = Object.values(deviceOwnership.data?.devices || {}).find(
+        d => String(d.deviceId) === idStr || d.serialNumber === idStr || d.dtuCode === idStr
+      );
+      const shares = Array.isArray(deviceOwnership.data?.shares) ? deviceOwnership.data.shares : [];
+      const stId = stationId || dObj?.stationId;
+      const explicitlyAssigned = (dObj && String(dObj.installer || '').toLowerCase().trim() === callerAcc)
+        || (stId && shares.some(s => String(s.stationId) === String(stId) && String(s.sharedWith || '').toLowerCase().trim() === callerAcc));
+      if (explicitlyAssigned) {
+        const ownerAcc = this.getStationOwnerAccount(stId, idStr);
+        if (ownerAcc && ownerAcc !== callerAcc) {
+          const projTok = await this.getValidUserToken(ownerAcc, false);
+          if (projTok) {
+            return { token: projTok, headers: this.getHeaders(projTok), account: ownerAcc };
+          }
+        }
+      }
+    }
+
+    return { token: fallbackToken, headers: this.getHeaders(fallbackToken), account: callerAcc };
+  }
+
+  // Khởi động chế độ truyền dữ liệu nhanh 1s chuẩn giao thức Sun Wise (report/fast/supported + report/fast/start)
+  async startFastReport(userToken, deviceId, stationId = null) {
+    if (!deviceId) return { code: 400, success: false, message: 'Thiếu deviceId' };
+    return this.callWithAutoRetry(async (token) => {
+      const devKey = String(deviceId);
+      const auth = await this._resolveDeviceCloudAuth(userToken, token, devKey, stationId);
+      const headers = auth.headers;
+
+      const cachedSup = this._fastSupportCache.get(devKey);
+      let supported = (cachedSup && cachedSup.expiresAt > Date.now()) ? cachedSup.supported : null;
+      if (supported === null) {
+        const supRes = await this._safeApiCall(axios.get(
+          `${this.baseUrl}/remote/device/state/report/fast/supported?deviceId=${encodeURIComponent(devKey)}`,
+          { headers, timeout: 6000 }
+        ));
+        if (supRes?.data?.code === 0) {
+          supported = Boolean(supRes.data.data);
+          this._fastSupportCache.set(devKey, { supported, expiresAt: Date.now() + 10 * 60 * 1000 });
+        }
+      }
+
+      if (supported === false) {
+        return {
+          code: 0,
+          success: true,
+          supported: false,
+          mode: 'STANDARD_POLL',
+          intervalMs: 5000,
+          message: 'Thiết bị sử dụng chế độ đồng bộ chuẩn 5s.'
+        };
+      }
+
+      const accKey = String(auth.account || '').toLowerCase().trim();
+      const rand6 = () => Math.random().toString(36).replace(/[^a-z0-9]/gi, '').padEnd(6, '0').slice(0, 6);
+      let uid = (accKey === 'sungo.vn' && this.masterCloudUserId)
+        ? this.masterCloudUserId
+        : (accKey ? this.userCloudUserIds[accKey] : null);
+      let clientID = `user_${uid || '0'}_${rand6()}`;
+
+      let startRes = await this._safeApiCall(axios.post(
+        `${this.baseUrl}/remote/device/state/report/fast/start?deviceId=${encodeURIComponent(devKey)}`,
+        { clientID, scene: 1 },
+        { headers, timeout: 8000 }
+      ));
+
+      if (startRes?.data?.code === 20101) {
+        const msg = String(startRes.data.message || '');
+        const m = msg.match(/\^user_(\d+)_/);
+        if (m && m[1]) {
+          uid = String(m[1]);
+          if (accKey === 'sungo.vn') this.masterCloudUserId = uid;
+          if (accKey) this.userCloudUserIds[accKey] = uid;
+          this.saveSessions();
+          clientID = `user_${uid}_${rand6()}`;
+          startRes = await this._safeApiCall(axios.post(
+            `${this.baseUrl}/remote/device/state/report/fast/start?deviceId=${encodeURIComponent(devKey)}`,
+            { clientID, scene: 1 },
+            { headers, timeout: 8000 }
+          ));
+        }
+      }
+
+      const code = startRes?.data?.code;
+      if (code === 20105) {
+        this._fastSupportCache.set(devKey, { supported: false, expiresAt: Date.now() + 10 * 60 * 1000 });
+        return {
+          code: 0,
+          success: true,
+          supported: false,
+          mode: 'STANDARD_POLL',
+          intervalMs: 5000,
+          message: 'Thiết bị sử dụng chế độ đồng bộ chuẩn 5s.'
+        };
+      }
+
+      if (code === 0) {
+        this._fastSupportCache.set(devKey, { supported: true, expiresAt: Date.now() + 10 * 60 * 1000 });
+        return {
+          code: 0,
+          success: true,
+          supported: true,
+          mode: 'FAST_1S',
+          intervalMs: 1000,
+          clientID,
+          data: startRes.data?.data || { clientID, scene: 1 }
+        };
+      }
+
+      return {
+        code: code ?? -1,
+        success: false,
+        supported: supported ?? null,
+        mode: 'STANDARD_POLL',
+        intervalMs: 5000,
+        message: startRes?.data?.message || 'Không khởi động được chế độ fast-report.'
+      };
+    }, userToken);
+  }
+
   // 5. Ghi cấu hình hàng loạt — báo cáo ĐÚNG từng thanh ghi thành công / thất bại / bị chặn
   async writeBatchDeviceConfig(userToken, deviceId, configs, { force = false } = {}) {
     if (!deviceId) throw new Error('Thiếu deviceId khi ghi cấu hình');
     return this.callWithAutoRetry(async (token) => {
-      const headers = this.getHeaders(token);
+      const { headers } = await this._resolveDeviceCloudAuth(userToken, token, deviceId);
 
       const uniqueMap = new Map();
       for (const [k, v] of Object.entries(configs || {})) {
@@ -2148,7 +2659,8 @@ class LiveCloudService {
   async verifyDeviceConfig(userToken, deviceId, expected = {}) {
     if (!deviceId) throw new Error('Thiếu deviceId');
     return this.callWithAutoRetry(async (token) => {
-      const cfg = await this.fetchConfigCache(this.getHeaders(token), deviceId, { force: true });
+      const { headers } = await this._resolveDeviceCloudAuth(userToken, token, deviceId);
+      const cfg = await this.fetchConfigCache(headers, deviceId, { force: true });
       const items = Object.entries(expected || {}).map(([key, value]) => {
         const k = configMap.resolveConfigKey(cfg.map, key) || key;
         const cur = cfg.map[k]?.value ?? null;
@@ -2170,7 +2682,7 @@ class LiveCloudService {
   async readDeviceConfig(userToken, deviceId, key) {
     if (!deviceId) throw new Error('Thiếu deviceId');
     return this.callWithAutoRetry(async (token) => {
-      const headers = this.getHeaders(token);
+      const { headers } = await this._resolveDeviceCloudAuth(userToken, token, deviceId);
       const cfg = await this.fetchConfigCache(headers, deviceId);
       const k = configMap.resolveConfigKey(cfg.map, key);
       if (k && cfg.map[k] && cfg.map[k].value !== null) {
@@ -2194,7 +2706,7 @@ class LiveCloudService {
       const targetDeviceId = deviceId;
       if (!targetDeviceId) throw new Error('Không tìm thấy thiết bị Inverter của tài khoản');
 
-      const headers = this.getHeaders(token);
+      const { headers } = await this._resolveDeviceCloudAuth(userToken, token, targetDeviceId);
       const [cfg, stateRes] = await Promise.all([
         this.fetchConfigCache(headers, targetDeviceId, { force: true }),
         this._safeApiCall(axios.get(`${this.baseUrl}/remote/device/state/latest?deviceId=${targetDeviceId}&dataSource=1&_t=${Date.now()}`, { headers, timeout: 8000 }))
@@ -2353,9 +2865,7 @@ class LiveCloudService {
   async getDeviceDiagnostics(userToken, deviceId) {
     if (!deviceId) throw new Error('Thiếu deviceId');
     return this.callWithAutoRetry(async (token) => {
-      const claimed = Object.values(deviceOwnership.data?.devices || {}).find(d => String(d.deviceId) === String(deviceId));
-      const projectToken = claimed?.stationId ? await this.getFreshTokenForStation(claimed.stationId, deviceId).catch(() => null) : null;
-      const headers = this.getHeaders(projectToken || token);
+      const { headers } = await this._resolveDeviceCloudAuth(userToken, token, deviceId);
       const t0 = Date.now();
       const [stateRes, flowRes, cfg] = await Promise.all([
         this._safeApiCall(axios.get(`${this.baseUrl}/remote/device/state/latest?deviceId=${deviceId}&dataSource=1&_t=${t0}`, { headers, timeout: 8000 })),
@@ -2407,7 +2917,7 @@ class LiveCloudService {
   async getDeviceSettingsSchema(userToken, deviceId) {
     if (!deviceId) throw new Error('Thiếu deviceId');
     return this.callWithAutoRetry(async (token) => {
-      const headers = this.getHeaders(token);
+      const { headers } = await this._resolveDeviceCloudAuth(userToken, token, deviceId);
       const res = await this._safeApiCall(axios.get(
         `${this.baseUrl}/device/query/attribute/group?deviceId=${encodeURIComponent(deviceId)}&category=3`, { headers, timeout: 10000 }));
       const code = res?.data?.code ?? null;
@@ -2470,7 +2980,7 @@ class LiveCloudService {
   async refreshDeviceConfigs(userToken, deviceId, { timeoutMs = 30000 } = {}) {
     if (!deviceId) throw new Error('Thiếu deviceId');
     return this.callWithAutoRetry(async (token) => {
-      const headers = this.getHeaders(token);
+      const { headers } = await this._resolveDeviceCloudAuth(userToken, token, deviceId);
       const start = await this._safeApiCall(axios.post(
         `${this.baseUrl}/remote/device/configs/read?deviceId=${encodeURIComponent(deviceId)}`, {}, { headers, timeout: 10000 }));
       const sd = start?.data;

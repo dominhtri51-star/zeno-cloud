@@ -26,25 +26,7 @@ export default function ClusterFleetModal({ isOpen, onClose, station, onConfirmF
       }
     });
 
-    // 2. Nếu trạm có base SN, thêm các nhánh con của cụm nếu chưa có
-    const baseDev = devs[0] || {};
-    const baseSn = baseDev.serialNumber || station?.serialNumber || '3528214760-1';
-    const cleanBase = baseSn.includes('-') ? baseSn.split('-')[0] : baseSn;
-
-    const sub1 = `${cleanBase}-1`;
-    const sub2 = `${cleanBase}-2`;
-    const sub3 = `${cleanBase}-3`;
-
-    [
-      { sn: sub1, label: `${sub1} (Inverter #1 - Cụm Master)` },
-      { sn: sub2, label: `${sub2} (Inverter #2 - Cụm Slave 1)` },
-      { sn: sub3, label: `${sub3} (Inverter #3 - Cụm Slave 2)` },
-    ].forEach(preset => {
-      if (!opts.find(o => o.sn === preset.sn)) {
-        opts.push(preset);
-      }
-    });
-
+    // Chỉ liệt kê máy THẬT của trạm (trước đây tự tạo SN giả <base>-2, <base>-3 không tồn tại)
     return opts;
   }, [station]);
 
@@ -59,22 +41,11 @@ export default function ClusterFleetModal({ isOpen, onClose, station, onConfirmF
   useEffect(() => {
     if (isOpen && station) {
       const devs = Array.isArray(station.devices) && station.devices.length > 0 ? station.devices : [];
-      const baseSn = devs[0]?.serialNumber || station.serialNumber || '3528214760-1';
-      const cleanBase = baseSn.includes('-') ? baseSn.split('-')[0] : baseSn;
-
-      const sn1 = devs[0]?.serialNumber || `${cleanBase}-1`;
-      const sn2 = devs[1]?.serialNumber || `${cleanBase}-2`;
-      const sn3 = devs[2]?.serialNumber || `${cleanBase}-3`;
-
-      setPhase1Sn(sn1);
-      setPhase2Sn(sn2);
-      setPhase3Sn(sn3);
-
-      if (devs.length >= 2) {
-        setParallelSns(devs.map(d => d.serialNumber));
-      } else {
-        setParallelSns([sn1, sn2, sn3]);
-      }
+      const sns = devs.map(d => d.serialNumber).filter(Boolean);
+      setPhase1Sn(sns[0] || '');
+      setPhase2Sn(sns[1] || '');
+      setPhase3Sn(sns[2] || '');
+      setParallelSns(sns);
     }
   }, [isOpen, station]);
 
@@ -90,7 +61,14 @@ export default function ClusterFleetModal({ isOpen, onClose, station, onConfirmF
     }
   };
 
+  const realDeviceCount = availableOptions.length;
+  const chosenCount = clusterType === '3PHASE'
+    ? new Set([phase1Sn, phase2Sn, phase3Sn].filter(Boolean)).size
+    : parallelSns.filter(Boolean).length;
+  const canLaunch = realDeviceCount >= 2 && chosenCount >= 2;
+
   const handleLaunchFleet = () => {
+    if (!canLaunch) return;
     const fleetConfig = {
       isFleet: true,
       stationId: station.stationId,
@@ -102,7 +80,7 @@ export default function ClusterFleetModal({ isOpen, onClose, station, onConfirmF
         L3: phase3Sn
       } : null,
       parallelSns: clusterType === 'PARALLEL' ? parallelSns : null,
-      deviceCount: clusterType === '3PHASE' ? 3 : parallelSns.length
+      deviceCount: chosenCount
     };
 
     if (onConfirmFleet) {
@@ -363,6 +341,11 @@ export default function ClusterFleetModal({ isOpen, onClose, station, onConfirmF
 
         </div>
 
+        {realDeviceCount < 2 && (
+          <div className="mx-4 sm:mx-5 mb-2 p-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-500 text-[11px] font-semibold">
+            Trạm này mới có {realDeviceCount} inverter trên Cloud. Cần ít nhất 2 máy thật để xem cụm gộp — Zeno không tự tạo số liệu cho máy không tồn tại.
+          </div>
+        )}
         {/* Footer Actions */}
         <div className={`p-4 sm:p-5 border-t flex items-center justify-between gap-3 ${
           isDark ? 'border-slate-800/90 bg-slate-900/40' : 'border-slate-200 bg-slate-50'
@@ -380,7 +363,9 @@ export default function ClusterFleetModal({ isOpen, onClose, station, onConfirmF
           <button
             type="button"
             onClick={handleLaunchFleet}
-            className="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 via-teal-500 to-amber-400 hover:from-cyan-400 text-slate-950 text-xs font-black shadow-lg shadow-cyan-500/20 flex items-center justify-center gap-1.5 transition cursor-pointer"
+            disabled={!canLaunch}
+            title={canLaunch ? '' : 'Cần ít nhất 2 inverter thật trong trạm để gộp cụm'}
+            className={`flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-500 via-teal-500 to-amber-400 hover:from-cyan-400 text-slate-950 text-xs font-black shadow-lg shadow-cyan-500/20 flex items-center justify-center gap-1.5 transition ${canLaunch ? 'cursor-pointer' : 'opacity-40 cursor-not-allowed'}`}
           >
             <span>🚀 Mở Bảng Điều Khiển Cụm Gộp</span>
             <ArrowRight className="w-4 h-4" />

@@ -680,6 +680,8 @@ router.post('/:id/sync-cloud', checkAuth, async (req, res) => {
     // 2. Lấy danh sách trạm & thiết bị THỰC TẾ từ Cloud Hãng của chính tài khoản này
     let userStations = [];
     if (userCloudToken) {
+      const uid = rawUserData?.userId || rawUserData?.id || rawUserData?.iotUserId || null;
+      liveCloud.setUserCloudToken(accKey, userCloudToken, uid);
       userStations = await liveCloud.getUserStationsAndDevices(userCloudToken);
     }
 
@@ -721,6 +723,7 @@ router.post('/:id/sync-cloud', checkAuth, async (req, res) => {
       userType: storedUser.userType || 3,
       stations: userStations || []
     });
+    liveCloud.invalidateStationsCache();
 
     // 4. Đồng bộ PostgreSQL - Đảm bảo gán toàn quyền Master cho sungo.vn
     if (userStations && Array.isArray(userStations) && userStations.length > 0) {

@@ -66,6 +66,7 @@ export default function Navbar({ onNavigate, currentPage }) {
     mobileNavItems = [
       { id: 'dashboard', label: 'Bảng Điều Khiển', icon: LayoutDashboard },
       { id: 'stations', label: 'Giám Sát Trạm & Kho Máy', icon: Zap },
+      { id: 'end-users', label: 'Người Dùng Cuối', icon: UserCheck },
       { id: 'customers', label: 'Quản Lý Đại Lý & Khách', icon: Users },
       { id: 'alarms', label: 'Cảnh Báo & Sự Cố', icon: AlertTriangle },
       { id: 'public-register', label: 'Cổng Tự Đăng Ký', icon: UserPlus },
@@ -75,6 +76,7 @@ export default function Navbar({ onNavigate, currentPage }) {
     mobileNavItems = [
       { id: 'dashboard', label: 'Bảng Điều Khiển', icon: LayoutDashboard },
       { id: 'stations', label: 'Trạm Phụ Trách & Cấu Hình', icon: Zap },
+      { id: 'end-users', label: 'Người Dùng Cuối', icon: UserCheck },
       { id: 'customers', label: 'Khách Hàng Của Tôi', icon: Users },
       { id: 'alarms', label: 'Cảnh Báo & Sự Cố', icon: AlertTriangle },
       { id: 'settings', label: 'Cài Đặt Tài Khoản', icon: Settings },
@@ -97,8 +99,12 @@ export default function Navbar({ onNavigate, currentPage }) {
   return (
     <>
       <header 
-        className={`h-16 border-b ${isDark ? 'bg-slate-900/90 border-slate-800/80 text-white' : 'bg-white/95 border-slate-200 text-slate-900 shadow-sm'} backdrop-blur-xl sticky top-0 z-40 px-4 sm:px-6 flex items-center justify-between font-['Plus_Jakarta_Sans',sans-serif] transition-colors duration-300 select-none`}
+        className={`border-b ${isDark ? 'bg-slate-900/90 border-slate-800/80 text-white' : 'bg-white/95 border-slate-200 text-slate-900 shadow-sm'} backdrop-blur-xl sticky top-0 z-40 font-['Plus_Jakarta_Sans',sans-serif] transition-colors duration-300 select-none`}
+        style={{
+          paddingTop: 'env(safe-area-inset-top, 0px)'
+        }}
       >
+        <div className="h-16 px-4 sm:px-6 flex items-center justify-between">
         {/* Brand & Logo */}
         <div className="flex items-center gap-3 cursor-pointer" onClick={() => handleNavigate('dashboard')}>
           <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-tr from-cyan-500 via-teal-500 to-amber-400 p-0.5 shadow-lg shadow-cyan-500/20 flex items-center justify-center">
@@ -211,6 +217,7 @@ export default function Navbar({ onNavigate, currentPage }) {
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
+        </div>
         </div>
       </header>
 

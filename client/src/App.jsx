@@ -7,6 +7,7 @@ import BottomNav from './components/BottomNav';
 import SecurityPhoneModal from './components/SecurityPhoneModal';
 import Dashboard from './pages/Dashboard';
 import Customers from './pages/Customers';
+import EndUsers from './pages/EndUsers';
 import Stations from './pages/Stations';
 import Alarms from './pages/Alarms';
 import PublicRegister from './pages/PublicRegister';
@@ -14,6 +15,7 @@ import Settings from './pages/Settings';
 import Login from './pages/Login';
 import PrivacyPolicy from './pages/PrivacyPolicy';
 import DownloadPage from './pages/DownloadPage';
+import ErrorBoundary from './components/ErrorBoundary';
 
 function MainApp() {
   const { isAuthenticated, user } = useAuth();
@@ -35,6 +37,7 @@ function MainApp() {
     fleetConfig: null
   });
   const [showSecurityPhoneModal, setShowSecurityPhoneModal] = useState(false);
+  const [endUsersPreset, setEndUsersPreset] = useState(null); // trạm được chọn sẵn khi mở trang Người dùng cuối
   const [currentUser, setCurrentUser] = useState(user);
 
   const userType = Number(currentUser?.userType || user?.userType || 3);
@@ -60,7 +63,7 @@ function MainApp() {
   useEffect(() => {
     if (userType === 3) {
       // Chủ nhà chỉ được xem dashboard, stations, alarms, settings
-      if (['customers', 'public-register'].includes(currentPage)) {
+      if (['customers', 'public-register', 'end-users'].includes(currentPage)) {
         setCurrentPage('dashboard');
       }
     } else if (userType === 2) {
@@ -78,7 +81,12 @@ function MainApp() {
 
   const handleNavigate = (page, context = null) => {
     // Kiểm tra quyền chuyển trang
-    if (userType === 3 && ['customers', 'public-register'].includes(page)) {
+    if (userType === 3 && ['customers', 'public-register', 'end-users'].includes(page)) {
+      return;
+    }
+    if (page === 'end-users') {
+      setEndUsersPreset(context?.presetStationId || null);
+      setCurrentPage(page);
       return;
     }
     if (userType === 2 && ['public-register'].includes(page)) {
@@ -138,7 +146,7 @@ function MainApp() {
         <Sidebar currentPage={currentPage} onNavigate={handleNavigate} />
 
         {/* Main Content Area */}
-        <main className="flex-1 p-3 sm:p-5 md:p-6 max-w-7xl mx-auto w-full pb-20 md:pb-8">
+        <main className="flex-1 p-3 sm:p-5 md:p-6 max-w-7xl mx-auto w-full pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-8">
           {currentPage === 'stations' && (
             <Stations 
               onNavigate={handleNavigate} 
@@ -154,6 +162,7 @@ function MainApp() {
             />
           )}
           {currentPage === 'customers' && userType <= 2 && <Customers />}
+          {currentPage === 'end-users' && userType <= 2 && <EndUsers presetStationId={endUsersPreset} />}
           {currentPage === 'alarms' && <Alarms />}
           {currentPage === 'settings' && <Settings />}
         </main>
@@ -177,10 +186,12 @@ function MainApp() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <MainApp />
-      </AuthProvider>
-    </ThemeProvider>
+    <ErrorBoundary>
+      <ThemeProvider>
+        <AuthProvider>
+          <MainApp />
+        </AuthProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
   );
 }

@@ -63,11 +63,39 @@ export default function Stations({ onNavigate, onSelectDevice }) {
   const canConfigStation = (st) => !isHomeowner || st?.permission === 'CONFIG';
 
   useEffect(() => {
-    loadStations(true);
-    const timer = setInterval(() => {
-      loadStations(false);
-    }, 5000); // 5s cập nhật trạng thái và số liệu từ máy chủ hãng
-    return () => clearInterval(timer);
+    let cancelled = false;
+    let timer = null;
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      timer = setTimeout(async () => {
+        if (cancelled) return;
+        if (typeof document === 'undefined' || !document.hidden) {
+          await loadStations(false);
+        }
+        scheduleNext();
+      }, 15000);
+    };
+
+    loadStations(true).finally(scheduleNext);
+
+    const onVisibility = () => {
+      if (!cancelled && typeof document !== 'undefined' && !document.hidden) {
+        if (timer) clearTimeout(timer);
+        loadStations(false).finally(scheduleNext);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, []);
 
   const loadStations = async (showLoading = true) => {
@@ -152,16 +180,7 @@ export default function Stations({ onNavigate, onSelectDevice }) {
     await loadStations();
   };
 
-  const handleDeviceClick = async (st, dev) => {
-    try {
-      // Tự động làm mới Token Cloud trước khi mở Inverter để tài khoản Đại Lý & Khách hàng luôn kết nối Live 100%
-      const res = await authService.refreshToken(user?.account);
-      if (res?.token) {
-        localStorage.setItem('zeno_token', res.token);
-      }
-    } catch (e) {
-      console.warn('[Stations] Refresh token warn:', e.message);
-    }
+  const handleDeviceClick = (st, dev) => {
     if (onSelectDevice) {
       onSelectDevice(st.stationId, dev.deviceId);
     } else if (onNavigate) {

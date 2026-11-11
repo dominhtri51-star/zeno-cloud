@@ -1,12 +1,68 @@
 const fs = require('fs');
 const path = require('path');
+const gcsStore = require('../utils/gcsStore');
+
+const GCS_SYSTEM_SETTINGS_PATH = 'config/system_settings.json';
+const GCS_STATION_SETTINGS_PATH = 'config/station_settings.json';
 
 class SystemSettingsService {
   constructor() {
-    this.storageFile = path.join(__dirname, '../../data/system_settings.json');
-    this.stationStorageFile = path.join(__dirname, '../../data/station_settings.json');
+    const baseDataDir = process.env.ZENO_TEST_DATA_DIR || path.join(__dirname, '../../data');
+    this.storageFile = path.join(baseDataDir, 'system_settings.json');
+    this.stationStorageFile = path.join(baseDataDir, 'station_settings.json');
     this.settings = this.loadSettings();
     this.stationSettings = this.loadStationSettings();
+    this.readyPromise = this.initCloudSync();
+    gcsStore.startGenerationPoller([
+      {
+        remotePath: GCS_SYSTEM_SETTINGS_PATH,
+        onRemoteUpdate: (parsed) => {
+          if (parsed && typeof parsed === 'object' && parsed.default) {
+            if (!parsed.users || typeof parsed.users !== 'object') parsed.users = {};
+            this.settings = parsed;
+            this._writeFileSync(this.storageFile, this.settings);
+          }
+        }
+      },
+      {
+        remotePath: GCS_STATION_SETTINGS_PATH,
+        onRemoteUpdate: (parsed) => {
+          if (parsed && typeof parsed === 'object') {
+            this.stationSettings = parsed;
+            this._writeFileSync(this.stationStorageFile, this.stationSettings);
+          }
+        }
+      }
+    ], 60000);
+  }
+
+  _writeFileSync(filePath, obj) {
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(filePath, JSON.stringify(obj, null, 2), 'utf8');
+  }
+
+  async initCloudSync() {
+    if (!gcsStore.isEnabled()) return;
+    try {
+      const [sysRes, stRes] = await Promise.all([
+        gcsStore.downloadJson(GCS_SYSTEM_SETTINGS_PATH).catch(() => ({ loaded: false })),
+        gcsStore.downloadJson(GCS_STATION_SETTINGS_PATH).catch(() => ({ loaded: false }))
+      ]);
+      if (sysRes.loaded && sysRes.data && typeof sysRes.data === 'object' && sysRes.data.default) {
+        if (!sysRes.data.users || typeof sysRes.data.users !== 'object') sysRes.data.users = {};
+        this.settings = sysRes.data;
+        this._writeFileSync(this.storageFile, this.settings);
+      }
+      if (stRes.loaded && stRes.data && typeof stRes.data === 'object') {
+        this.stationSettings = stRes.data;
+        this._writeFileSync(this.stationStorageFile, this.stationSettings);
+      }
+    } catch (e) {
+      console.warn('⚠️ [SystemSettings] Không thể đồng bộ từ GCS:', e.message);
+    }
   }
 
   loadSettings() {
@@ -144,11 +200,9 @@ class SystemSettingsService {
 
   saveStationSettings() {
     try {
-      const dir = path.dirname(this.stationStorageFile);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-      fs.writeFileSync(this.stationStorageFile, JSON.stringify(this.stationSettings, null, 2), 'utf8');
+      gcsStore.markDirty(GCS_STATION_SETTINGS_PATH);
+      this._writeFileSync(this.stationStorageFile, this.stationSettings);
+      gcsStore.scheduleSaveJson(GCS_STATION_SETTINGS_PATH, () => this.stationSettings, 800, 'cấu hình trạm');
     } catch (e) {
       console.warn('[SystemSettings] Lỗi ghi station_settings.json:', e.message);
     }
@@ -182,11 +236,9 @@ class SystemSettingsService {
 
   saveSettings() {
     try {
-      const dir = path.dirname(this.storageFile);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-      fs.writeFileSync(this.storageFile, JSON.stringify(this.settings, null, 2), 'utf8');
+      gcsStore.markDirty(GCS_SYSTEM_SETTINGS_PATH);
+      this._writeFileSync(this.storageFile, this.settings);
+      gcsStore.scheduleSaveJson(GCS_SYSTEM_SETTINGS_PATH, () => this.settings, 800, 'cấu hình hệ thống');
     } catch (e) {
       console.warn('[SystemSettings] Lỗi ghi system_settings.json:', e.message);
     }

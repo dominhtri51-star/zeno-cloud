@@ -1,11 +1,70 @@
 const fs = require('fs');
 const path = require('path');
 const security = require('../utils/security');
+const gcsStore = require('../utils/gcsStore');
+
+const GCS_CONFIG_PATH = 'config/device_ownership.json';
 
 class DeviceOwnershipService {
   constructor() {
-    this.storageFile = path.join(__dirname, '../../data/device_ownership.json');
+    const baseDataDir = process.env.ZENO_TEST_DATA_DIR || path.join(__dirname, '../../data');
+    this.storageFile = path.join(baseDataDir, 'device_ownership.json');
     this.data = this.loadData();
+    this.uploadTimer = null;
+    this.readyPromise = this.initCloudSync();
+    gcsStore.startGenerationPoller([
+      {
+        remotePath: GCS_CONFIG_PATH,
+        onRemoteUpdate: (parsed) => {
+          if (parsed && typeof parsed === 'object' && parsed.devices) {
+            this.data = DeviceOwnershipService.normalizeData(parsed);
+            this._writeLocalFileSync();
+            console.log('☁️ [CloudSync] Đã cập nhật phân quyền mới nhất từ instance khác qua GCS!');
+          }
+        }
+      }
+    ], 60000);
+  }
+
+  static normalizeData(parsed) {
+    if (!parsed || typeof parsed !== 'object') return parsed;
+    if (!parsed.deletedStations) parsed.deletedStations = [];
+    if (!parsed.deletedDevices) parsed.deletedDevices = [];
+    if (!parsed.deletedUsers) parsed.deletedUsers = [];
+    if (!parsed.dealerDeletedDevices) parsed.dealerDeletedDevices = {};
+    if (!parsed.shares) parsed.shares = [];
+    if (!parsed.endUsers || typeof parsed.endUsers !== 'object') parsed.endUsers = {};
+    if (!parsed.stationDealers || typeof parsed.stationDealers !== 'object') parsed.stationDealers = {};
+    if (!parsed.users || typeof parsed.users !== 'object') parsed.users = {};
+    if (!parsed.devices || typeof parsed.devices !== 'object') parsed.devices = {};
+    DeviceOwnershipService.dropBogusInstallers(parsed);
+    return parsed;
+  }
+
+  _writeLocalFileSync() {
+    const dir = path.dirname(this.storageFile);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.writeFileSync(this.storageFile, JSON.stringify(this.data, null, 2), 'utf8');
+  }
+
+  async initCloudSync() {
+    if (!gcsStore.isEnabled()) return;
+    try {
+      const res = await gcsStore.downloadJson(GCS_CONFIG_PATH);
+      if (res.loaded && res.data && typeof res.data === 'object' && res.data.devices) {
+        this.data = DeviceOwnershipService.normalizeData(res.data);
+        this._writeLocalFileSync();
+        console.log('☁️ [CloudSync] Đã đồng bộ cấu hình phân quyền bền vững từ Google Cloud Storage!');
+      }
+    } catch (e) {
+      console.warn('⚠️ [CloudSync] Không thể nạp từ GCS (dùng local fallback):', e.message);
+    }
+  }
+
+  syncToCloud() {
+    gcsStore.scheduleSaveJson(GCS_CONFIG_PATH, () => this.data, 800, 'cấu hình phân quyền');
   }
 
   loadData() {
@@ -13,11 +72,7 @@ class DeviceOwnershipService {
       if (fs.existsSync(this.storageFile)) {
         const raw = fs.readFileSync(this.storageFile, 'utf8');
         const parsed = JSON.parse(raw);
-        if (!parsed.deletedStations) parsed.deletedStations = [];
-        if (!parsed.deletedDevices) parsed.deletedDevices = [];
-        if (!parsed.deletedUsers) parsed.deletedUsers = [];
-        if (!parsed.dealerDeletedDevices) parsed.dealerDeletedDevices = {};
-        return parsed;
+        return DeviceOwnershipService.normalizeData(parsed);
       }
     } catch (e) {
       console.warn('[DeviceOwnership] Không thể đọc device_ownership.json:', e.message);
@@ -27,6 +82,7 @@ class DeviceOwnershipService {
       deletedDevices: [],
       deletedUsers: [],
       dealerDeletedDevices: {},
+      shares: [],
       users: {
         'sungo.vn': { userType: 1, roleName: '👑 Tổng Phân Phối (Distributor)', userName: 'SUNGO SOLAR VIỆT NAM (Master)', company: 'SUNGO Clean Energy Corp', cloudPassword: 'sungo@100%', zenoPassword: 'sungo123' },
         'sungo123': { userType: 3, roleName: '🏠 Người Tiêu Dùng Cuối (End-User)', userName: 'Khách Hàng sungo123', company: 'Hộ Gia Đình', cloudPassword: 'sungo123', zenoPassword: 'sungo123' },
@@ -44,7 +100,7 @@ class DeviceOwnershipService {
           dtuCode: '35282147608648059097',
           stationName: 'canh',
           distributor: 'sungo.vn',
-          installer: 'tuan_solar',
+          installer: '',
           customer: 'sungo123',
           isConfigLocked: true,
           status: 'ONLINE'
@@ -55,7 +111,7 @@ class DeviceOwnershipService {
           dtuCode: '50371089784075173825',
           stationName: 'zenoPlant',
           distributor: 'sungo.vn',
-          installer: 'newtech.sg',
+          installer: '',
           customer: 'dungkiep',
           isConfigLocked: true,
           status: 'ONLINE'
@@ -66,7 +122,7 @@ class DeviceOwnershipService {
           dtuCode: '41639300099725757805',
           stationName: 'Hien_newtech.sgPlant',
           distributor: 'sungo.vn',
-          installer: 'newtech.sg',
+          installer: '',
           customer: 'vothehien1006',
           isConfigLocked: true,
           status: 'ONLINE'
@@ -77,7 +133,7 @@ class DeviceOwnershipService {
           dtuCode: '60749699196447581049',
           stationName: 'phúc trung',
           distributor: 'sungo.vn',
-          installer: 'tuan_solar',
+          installer: '',
           customer: '',
           isConfigLocked: true,
           status: 'ONLINE'
@@ -88,11 +144,9 @@ class DeviceOwnershipService {
 
   saveData() {
     try {
-      const dir = path.dirname(this.storageFile);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-      fs.writeFileSync(this.storageFile, JSON.stringify(this.data, null, 2), 'utf8');
+      gcsStore.markDirty(GCS_CONFIG_PATH);
+      this._writeLocalFileSync();
+      this.syncToCloud();
     } catch (e) {
       console.warn('[DeviceOwnership] Lỗi ghi device_ownership.json:', e.message);
     }
@@ -144,9 +198,8 @@ class DeviceOwnershipService {
       acc === 'zeno_admin' || 
       acc === 'admin' ||
       acc === 'master' ||
-      acc === 'root' ||
-      acc.includes('master') ||
-      acc.includes('distributor')
+      acc === 'root'
+      // ĐÃ BỎ: acc.includes('master') / includes('distributor') — ai đăng ký tên "abcmaster" là thành Tổng
     ) {
       return {
         userType: 1,
@@ -159,53 +212,259 @@ class DeviceOwnershipService {
       };
     }
 
-    // 2. Tra cứu trong bảng users
-    if (this.data.users && this.data.users[acc]) {
-      const u = this.data.users[acc];
-      const cleanType = (u.userType === 1) ? 1 : (u.userType === 2 ? 2 : 3);
-      const cleanRoleName = cleanType === 1 ? '👑 Tổng Phân Phối (Distributor)' : (cleanType === 2 ? '🏢 Đại Lý (Dealer)' : '🏠 Người Tiêu Dùng Cuối (End-User)');
+    // 2. CẤP 3: 🏠 NGƯỜI DÙNG CUỐI — tài khoản do ĐẠI LÝ tạo trên server Zeno, gắn với từng trạm
+    const eu = this.getEndUser(acc);
+    if (eu) {
+      const stations = Array.isArray(eu.stations) ? eu.stations : [];
       return {
-        userType: cleanType,
-        roleName: cleanRoleName,
-        userName: u.userName || acc,
-        company: u.company || (cleanType === 2 ? 'Đại Lý Phân Phối' : 'Hộ Gia Đình'),
-        canConfig: cleanType <= 2,
-        canAssign: cleanType <= 2,
-        canViewAll: cleanType === 1
-      };
-    }
-
-    // 3. CẤP 2: 🏢 ĐẠI LÝ (DEALER)
-    if (
-      acc.includes('dealer') || 
-      acc.includes('daily') || 
-      acc.includes('tho') || 
-      acc.includes('kt_') || 
-      acc.includes('installer') || 
-      acc.includes('newtech') ||
-      acc.includes('solar')
-    ) {
-      return {
-        userType: 2,
-        roleName: '🏢 Đại Lý (Dealer)',
-        userName: acc,
-        company: 'Đại Lý Phân Phối & Lắp Đặt',
-        canConfig: true,
-        canAssign: true,
+        userType: 3,
+        isEndUser: true,
+        roleName: '🏠 Người Dùng Cuối',
+        userName: eu.displayName || acc,
+        company: 'Người dùng cuối',
+        dealerAccount: eu.dealerAccount,
+        stations: stations.map(s => ({ stationId: String(s.stationId), stationName: s.stationName || '', permission: s.permission === 'CONFIG' ? 'CONFIG' : 'VIEW' })),
+        canConfig: stations.some(s => s.permission === 'CONFIG'),
+        canAssign: false,
         canViewAll: false
       };
     }
 
-    // 4. CẤP 3: 🏠 NGƯỜI TIÊU DÙNG CUỐI (END-USER)
+    // 3. Tài khoản quản trị Zeno được đánh dấu userType 1 trong bảng users
+    if (this.data.users && this.data.users[acc] && this.data.users[acc].userType === 1) {
+      const u = this.data.users[acc];
+      return {
+        userType: 1,
+        roleName: '👑 Tổng Phân Phối (Distributor)',
+        userName: u.userName || acc,
+        company: u.company || 'Zeno',
+        canConfig: true,
+        canAssign: true,
+        canViewAll: true
+      };
+    }
+
+    // 4. CẤP 2: 🏢 ĐẠI LÝ — MỌI tài khoản Sun Wise (Cloud hãng) đều là đại lý.
+    //    Đại lý thấy toàn bộ trạm/máy trong tài khoản Sun Wise của mình và tạo người dùng cuối cho từng trạm.
+    //    (Trước đây vai trò được đoán theo tên tài khoản — chứa "solar", "tho"... => đại lý, còn lại là khách.)
+    const u = this.data.users?.[acc];
     return {
-      userType: 3,
-      roleName: '🏠 Người Tiêu Dùng Cuối (End-User)',
-      userName: acc,
-      company: 'Hộ Gia Đình',
-      canConfig: false,
-      canAssign: false,
+      userType: 2,
+      roleName: '🏢 Đại Lý (Tài khoản Sun Wise)',
+      userName: u?.userName || acc,
+      company: u?.company || 'Đại lý',
+      canConfig: true,
+      canAssign: true,
       canViewAll: false
     };
+  }
+
+  // ======================= NGƯỜI DÙNG CUỐI (tài khoản sinh ra trên server Zeno) =======================
+  // data.endUsers[account] = {
+  //   account, displayName, phone, passwordHash, dealerAccount, disabled,
+  //   stations: [{ stationId, stationName, permission: 'VIEW'|'CONFIG', deviceIds: [], serialNumbers: [] }],
+  //   createdAt, updatedAt, lastLoginAt
+  // }
+  _endUsers() {
+    if (!this.data.endUsers || typeof this.data.endUsers !== 'object') this.data.endUsers = {};
+    return this.data.endUsers;
+  }
+
+  static normalizeAccount(account) {
+    return String(account || '').trim().toLowerCase();
+  }
+
+  getEndUser(account) {
+    const acc = DeviceOwnershipService.normalizeAccount(account);
+    if (!acc) return null;
+    const map = this._endUsers();
+    if (map[acc]) return map[acc];
+    // Đăng nhập bằng số điện thoại
+    return Object.values(map).find(u => u.phone && String(u.phone).replace(/\s+/g, '') === acc.replace(/\s+/g, '')) || null;
+  }
+
+  // Thông tin an toàn để trả về client (không có mật khẩu)
+  publicEndUser(u) {
+    if (!u) return null;
+    return {
+      account: u.account,
+      displayName: u.displayName || '',
+      phone: u.phone || '',
+      dealerAccount: u.dealerAccount,
+      disabled: Boolean(u.disabled),
+      stations: (u.stations || []).map(s => ({ stationId: String(s.stationId), stationName: s.stationName || '', permission: s.permission === 'CONFIG' ? 'CONFIG' : 'VIEW', deviceCount: (s.deviceIds || []).length })),
+      createdAt: u.createdAt || null,
+      updatedAt: u.updatedAt || null,
+      lastLoginAt: u.lastLoginAt || null
+    };
+  }
+
+  listEndUsers(dealerAccount = null) {
+    const d = dealerAccount ? DeviceOwnershipService.normalizeAccount(dealerAccount) : null;
+    return Object.values(this._endUsers())
+      .filter(u => !d || u.dealerAccount === d)
+      .sort((a, b) => String(a.account).localeCompare(String(b.account)));
+  }
+
+  // Kiểm tra tên tài khoản hợp lệ & chưa bị dùng
+  validateNewEndUserAccount(account) {
+    const acc = DeviceOwnershipService.normalizeAccount(account);
+    if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(acc)) {
+      return 'Tên đăng nhập 3–32 ký tự, chỉ gồm chữ thường không dấu, số và . _ -';
+    }
+    if (['sungo.vn', 'sungo', 'admin', 'zeno_admin', 'master', 'root', 'admin@sungo.vn'].includes(acc)) return 'Tên đăng nhập này được hệ thống giữ lại.';
+    if (this._endUsers()[acc]) return 'Tên đăng nhập đã tồn tại.';
+    if (this.data.users && this.data.users[acc]) return 'Tên này đang là một tài khoản Sun Wise/đại lý. Hãy chọn tên khác.';
+    return null;
+  }
+
+  static normalizeStations(stations) {
+    const seen = new Set();
+    const out = [];
+    for (const s of Array.isArray(stations) ? stations : []) {
+      const id = String(s?.stationId || '').trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      out.push({
+        stationId: id,
+        stationName: String(s.stationName || '').slice(0, 120),
+        permission: s.permission === 'CONFIG' ? 'CONFIG' : 'VIEW',
+        deviceIds: (s.deviceIds || []).map(String).filter(Boolean),
+        serialNumbers: (s.serialNumbers || []).map(String).filter(Boolean)
+      });
+    }
+    return out;
+  }
+
+  createEndUser({ account, password, displayName = '', phone = '', dealerAccount, stations = [] }) {
+    const acc = DeviceOwnershipService.normalizeAccount(account);
+    const err = this.validateNewEndUserAccount(acc);
+    if (err) throw new Error(err);
+    if (!password || String(password).length < 6) throw new Error('Mật khẩu tối thiểu 6 ký tự.');
+    const dealer = DeviceOwnershipService.normalizeAccount(dealerAccount);
+    if (!dealer) throw new Error('Thiếu tài khoản đại lý.');
+    const cleanPhone = String(phone || '').replace(/[^0-9+]/g, '');
+    if (cleanPhone && this.getEndUser(cleanPhone)) throw new Error('Số điện thoại đã được dùng cho người dùng khác.');
+    const now = new Date().toISOString();
+    const u = {
+      account: acc,
+      displayName: String(displayName || '').slice(0, 80),
+      phone: cleanPhone,
+      passwordHash: security.hashPassword(String(password)),
+      dealerAccount: dealer,
+      disabled: false,
+      stations: DeviceOwnershipService.normalizeStations(stations),
+      createdAt: now,
+      updatedAt: now,
+      lastLoginAt: null
+    };
+    this._endUsers()[acc] = u;
+    this.saveData();
+    return u;
+  }
+
+  updateEndUser(account, patch = {}) {
+    const acc = DeviceOwnershipService.normalizeAccount(account);
+    const u = this._endUsers()[acc];
+    if (!u) throw new Error('Không tìm thấy người dùng.');
+    if (patch.displayName !== undefined) u.displayName = String(patch.displayName || '').slice(0, 80);
+    if (patch.phone !== undefined) {
+      const cleanPhone = String(patch.phone || '').replace(/[^0-9+]/g, '');
+      const other = cleanPhone ? this.getEndUser(cleanPhone) : null;
+      if (other && other.account !== acc) throw new Error('Số điện thoại đã được dùng cho người dùng khác.');
+      u.phone = cleanPhone;
+    }
+    if (patch.password !== undefined && patch.password !== null && patch.password !== '') {
+      if (String(patch.password).length < 6) throw new Error('Mật khẩu tối thiểu 6 ký tự.');
+      u.passwordHash = security.hashPassword(String(patch.password));
+      u.passwordChangedAt = new Date().toISOString(); // phiên đăng nhập cũ hết hiệu lực
+    }
+    if (patch.disabled !== undefined) u.disabled = Boolean(patch.disabled);
+    if (patch.stations !== undefined) u.stations = DeviceOwnershipService.normalizeStations(patch.stations);
+    u.updatedAt = new Date().toISOString();
+    this.saveData();
+    return u;
+  }
+
+  deleteEndUser(account) {
+    const acc = DeviceOwnershipService.normalizeAccount(account);
+    const map = this._endUsers();
+    if (!map[acc]) return false;
+    delete map[acc];
+    this.saveData();
+    return true;
+  }
+
+  verifyEndUserLogin(identity, password) {
+    const u = this.getEndUser(identity);
+    if (!u || !password) return null;
+    if (!security.verifyPassword(String(password), u.passwordHash)) return null;
+    return u;
+  }
+
+  touchEndUserLogin(account) {
+    const u = this._endUsers()[DeviceOwnershipService.normalizeAccount(account)];
+    if (u) { u.lastLoginAt = new Date().toISOString(); this.saveData(); }
+  }
+
+  /**
+   * Quyền của người dùng cuối trên 1 trạm/thiết bị. Trả 'CONFIG' | 'VIEW' | null (không có quyền).
+   * Tra theo stationId, hoặc theo deviceId / số serial của thiết bị thuộc trạm đã gán.
+   */
+  endUserPermission(account, { stationId = null, deviceId = null } = {}) {
+    const u = this._endUsers()[DeviceOwnershipService.normalizeAccount(account)];
+    if (!u || u.disabled) return null;
+    const sId = stationId ? String(stationId) : null;
+    const dId = deviceId ? String(deviceId) : null;
+    for (const s of u.stations || []) {
+      if (sId && String(s.stationId) === sId) return s.permission === 'CONFIG' ? 'CONFIG' : 'VIEW';
+      if (dId && ((s.deviceIds || []).includes(dId) || (s.serialNumbers || []).includes(dId))) return s.permission === 'CONFIG' ? 'CONFIG' : 'VIEW';
+    }
+    // deviceId có thể là thiết bị đã thu nạp trong kho thiết bị Zeno => suy ra trạm
+    if (dId) {
+      const dev = Object.values(this.data.devices || {}).find(d => String(d.deviceId) === dId || d.serialNumber === dId);
+      if (dev && dev.stationId) return this.endUserPermission(account, { stationId: dev.stationId });
+    }
+    return null;
+  }
+
+  // Cập nhật danh sách thiết bị của trạm đã gán (đại lý thêm máy mới vào trạm => người dùng cuối thấy luôn)
+  syncEndUserStationDevices(account, stationId, devices = []) {
+    const u = this._endUsers()[DeviceOwnershipService.normalizeAccount(account)];
+    if (!u) return;
+    const st = (u.stations || []).find(x => String(x.stationId) === String(stationId));
+    if (!st) return;
+    const ids = devices.map(d => String(d.deviceId || '')).filter(x => x && !x.startsWith('DEV-'));
+    const sns = devices.map(d => String(d.serialNumber || '')).filter(Boolean);
+    const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+    if (ids.length && (!same(ids, st.deviceIds || []) || !same(sns, st.serialNumbers || []))) {
+      st.deviceIds = ids;
+      st.serialNumbers = sns;
+      this.saveData();
+    }
+  }
+
+  // Ghi nhớ trạm nào thuộc tài khoản Sun Wise (đại lý) nào — để chọn đúng token Cloud khi người dùng cuối xem
+  rememberStationDealer(stationId, dealerAccount) {
+    if (!stationId || !dealerAccount) return;
+    if (!this.data.stationDealers) this.data.stationDealers = {};
+    const sId = String(stationId);
+    const d = DeviceOwnershipService.normalizeAccount(dealerAccount);
+    if (this.data.stationDealers[sId] !== d) {
+      this.data.stationDealers[sId] = d;
+      this._stationDealersDirty = true;
+    }
+  }
+
+  flushStationDealers() {
+    if (this._stationDealersDirty) {
+      this._stationDealersDirty = false;
+      this.saveData();
+    }
+  }
+
+  getStationDealer(stationId) {
+    return this.data.stationDealers?.[String(stationId)] || null;
   }
 
   canUserConfig(userType, account, deviceId) {
@@ -213,6 +472,48 @@ class DeviceOwnershipService {
     if (userType === 2) return true; // Đại lý có quyền cài đặt thông số biến tần cho trạm phụ trách / được chia sẻ
     // userType === 3 (Người tiêu dùng cuối) -> Tuyệt đối không được can thiệp cấu hình thô Inverter
     return false;
+  }
+
+  // Bản cũ của màn "Thêm thiết bị" gửi cứng installer = 'tuan_solar' => máy của ai thêm vào cũng bị gán cho đại lý đó.
+  // Xóa giá trị đó khi tài khoản tuan_solar không thật sự tồn tại trong kho người dùng.
+  static dropBogusInstallers(data) {
+    const BOGUS = ['tuan_solar'];
+    let n = 0;
+    for (const d of Object.values(data.devices || {})) {
+      const inst = String(d.installer || '').toLowerCase().trim();
+      if (BOGUS.includes(inst) && !(data.users && data.users[inst])) { d.installer = ''; n++; }
+    }
+    if (Array.isArray(data.shares)) {
+      const before = data.shares.length;
+      data.shares = data.shares.filter(s => !(BOGUS.includes(String(s.dealerAccount || '').toLowerCase()) && !(data.users && data.users[String(s.dealerAccount).toLowerCase()])));
+      n += before - data.shares.length;
+    }
+    return n;
+  }
+
+  // Thiết bị đã thu nạp theo DTU / SN (khớp tuyệt đối, không đoán theo tiền tố)
+  findClaimedDevice(dtuCode, serialNumber) {
+    const dtu = String(dtuCode || '').trim().toLowerCase();
+    const sn = String(serialNumber || '').trim().toLowerCase();
+    return Object.values(this.data.devices || {}).find(d =>
+      (dtu && String(d.dtuCode || '').toLowerCase() === dtu) || (sn && String(d.serialNumber || '').toLowerCase() === sn)) || null;
+  }
+
+  // Trạm do tài khoản này thu nạp trong Zeno (chưa chắc có trên Cloud Sun Wise) — để đại lý gán cho người dùng cuối
+  claimedStationsFor(account) {
+    const acc = DeviceOwnershipService.normalizeAccount(account);
+    if (!acc) return [];
+    const byId = new Map();
+    for (const d of Object.values(this.data.devices || {})) {
+      const mine = [d.installer, d.customer].some(x => String(x || '').toLowerCase().trim() === acc);
+      if (!mine) continue;
+      const sId = String(d.stationId || d.deviceId || '');
+      if (!sId || this.isStationDeleted(sId)) continue;
+      if (this.isDeviceDeleted(d.deviceId, acc) || this.isDeviceDeleted(d.serialNumber, acc)) continue;
+      if (!byId.has(sId)) byId.set(sId, { stationId: sId, stationName: d.stationName || `Trạm DTU ${String(d.dtuCode || '').slice(-6)}`, installedCapacity: '', address: '', devices: [], source: 'zeno' });
+      byId.get(sId).devices.push({ deviceId: String(d.deviceId || ''), serialNumber: d.serialNumber || '', dtuCode: d.dtuCode || '', deviceName: d.deviceName || '' });
+    }
+    return [...byId.values()];
   }
 
   claimDevice({ dtuCode, serialNumber, stationName, distributor = 'sungo.vn', installer = '', customer = '', realDeviceId = null, realStationId = null, isOnline = false }) {
@@ -360,8 +661,8 @@ class DeviceOwnershipService {
           serialNumber: sn,
           dtuCode: sn,
           stationName: `Trạm Năng Lượng ${userName || acc}`,
-          distributor: 'sungo123',
-          installer: type === 2 ? acc : 'tuan_solar',
+          distributor: 'sungo.vn',
+          installer: '', // Mặc định không gán đại lý
           customer: type === 3 ? acc : '',
           isConfigLocked: true,
           status: 'ONLINE',
@@ -420,18 +721,16 @@ class DeviceOwnershipService {
                 stationId: sId,
                 stationName: sName,
                 distributor: 'sungo.vn', // 👑 Gán toàn quyền quản lý cao nhất cho Tổng sungo.vn!
-                installer: type === 2 ? acc : '',
+                installer: '', // Tuyệt đối KHÔNG tự ý gán đại lý tự động
                 customer: type === 3 ? acc : '',
                 isConfigLocked: false,
                 status: dev.isOnline !== false ? 'ONLINE' : 'OFFLINE',
                 autoIngestedAt: new Date().toISOString()
               };
             } else {
-              // KHÔNG ghi đè khi Master đăng nhập hoặc khi đã có customer / installer chính xác
+              // Gán chủ nhà nếu tài khoản là khách hàng
               if (type === 3) {
                 this.data.devices[devId].customer = acc;
-              } else if (type === 2 && !this.data.devices[devId].installer) {
-                this.data.devices[devId].installer = acc;
               }
               this.data.devices[devId].distributor = 'sungo.vn';
               if (dev.serialNumber) this.data.devices[devId].serialNumber = dev.serialNumber;
@@ -450,7 +749,7 @@ class DeviceOwnershipService {
               stationId: sId,
               stationName: sName,
               distributor: 'sungo.vn',
-              installer: type === 2 ? acc : '',
+              installer: '', // Tuyệt đối KHÔNG tự ý gán đại lý tự động
               customer: type === 3 ? acc : '',
               isConfigLocked: false,
               status: 'ONLINE',
@@ -459,8 +758,6 @@ class DeviceOwnershipService {
           } else {
             if (type === 3) {
               this.data.devices[devId].customer = acc;
-            } else if (type === 2 && !this.data.devices[devId].installer) {
-              this.data.devices[devId].installer = acc;
             }
             this.data.devices[devId].distributor = 'sungo.vn';
           }
@@ -607,7 +904,7 @@ class DeviceOwnershipService {
     return {
       success: true,
       message: isRemoving
-        ? `Đã gỡ đại lý quản lý khỏi trạm [${sId || dId}]. Trạm hiện do Tổng quản lý trực tiếp!`
+        ? `Đã gỡ đại lý quản lý khỏi trạm [${sId || dId}] thành công!`
         : `Đã chuyển quyền quản lý trạm [${sId || dId}] cho Đại Lý [@${targetDealer}] thành công!`,
       newDealer: isRemoving ? null : targetDealer,
       updatedDevicesCount
@@ -617,13 +914,12 @@ class DeviceOwnershipService {
   // ================= 🔒 BẢO VỆ AN TOÀN KHI XÓA (SAFE DELETION) =================
   verifyAdminPassword(password) {
     if (!password) return false;
-    const clean = String(password).trim();
-    return clean === 'sungo123' || clean === 'sungo@100%' || clean === 'sungo1234' || clean === 'SolarPass123!';
+    return security.verifyMasterPassword(password);
   }
 
   deleteStationSafe({ stationId, adminPassword }) {
     if (!this.verifyAdminPassword(adminPassword)) {
-      throw new Error('Mật khẩu quản trị viên [sungo123] không chính xác! Vui lòng nhập đúng mật khẩu xác nhận để xóa trạm an toàn.');
+      throw new Error('Mật khẩu quản trị viên không chính xác! Vui lòng nhập đúng mật khẩu xác nhận để xóa trạm an toàn.');
     }
     this.data = this.loadData();
     if (!this.data.deletedStations) this.data.deletedStations = [];
@@ -641,7 +937,7 @@ class DeviceOwnershipService {
 
   deleteCustomerSafe({ customerId, account, adminPassword }) {
     if (!this.verifyAdminPassword(adminPassword)) {
-      throw new Error('Mật khẩu quản trị viên [sungo123] không chính xác! Vui lòng nhập đúng mật khẩu xác nhận để xóa tài khoản an toàn.');
+      throw new Error('Mật khẩu quản trị viên không chính xác! Vui lòng nhập đúng mật khẩu xác nhận để xóa tài khoản an toàn.');
     }
     this.data = this.loadData();
     if (!this.data.deletedUsers) this.data.deletedUsers = [];
@@ -721,7 +1017,7 @@ class DeviceOwnershipService {
     if (isMaster) {
       // Tài khoản Master: Bắt buộc nhập mật khẩu admin sungo123
       if (!this.verifyAdminPassword(adminPassword)) {
-        throw new Error('Mật khẩu quản trị viên [sungo123] không chính xác! Vui lòng nhập đúng mật khẩu xác nhận để xóa thiết bị an toàn.');
+        throw new Error('Mật khẩu quản trị viên không chính xác! Vui lòng nhập đúng mật khẩu xác nhận để xóa thiết bị an toàn.');
       }
 
       const sn = foundDev?.serialNumber || deviceId;
@@ -1126,12 +1422,7 @@ class DeviceOwnershipService {
     if (stored && security.verifyPassword(inputPassword, stored)) {
       return true;
     }
-    // Chấp nhận mật khẩu hệ thống sungo123 hoặc 123456 nếu tài khoản chưa có hash
-    if (inputPassword === 'sungo123' || inputPassword === '123456') {
-      u.passwordHash = security.hashPassword('sungo123');
-      this.saveData();
-      return true;
-    }
+    // ĐÃ BỎ mật khẩu vạn năng sungo123 / 123456
     return false;
   }
 

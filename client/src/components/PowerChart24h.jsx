@@ -38,25 +38,10 @@ export default function PowerChart24h() {
 
     for (let h = 0; h <= 23; h++) {
       labels.push(`${String(h).padStart(2, '0')}:00`);
-      let pv = 0;
-      if (h >= 6 && h <= 18) {
-        pv = Math.max(0, Math.sin(((h - 6) / 12) * Math.PI) * 7.5);
-      }
-      pvData.push(Number(pv.toFixed(2)));
-
-      let load = 0.8;
-      if (h >= 6 && h <= 8) load = 2.2 + Math.sin(((h - 6) / 2) * Math.PI) * 0.8;
-      else if (h >= 9 && h <= 17) load = 1.8 + (h % 3) * 0.4;
-      else if (h >= 18 && h <= 22) load = 3.5 + Math.sin(((h - 18) / 4) * Math.PI) * 1.5;
-      loadData.push(Number(load.toFixed(2)));
-
-      let batt = 0;
-      if (pv > load) batt = Math.min(3.0, pv - load);
-      else batt = -Math.min(2.5, load - pv);
-      batteryData.push(Number(batt.toFixed(2)));
-
-      let grid = pv - load - batt;
-      gridData.push(Number(grid.toFixed(2)));
+      pvData.push(0);
+      loadData.push(0);
+      batteryData.push(0);
+      gridData.push(0);
     }
     return { labels, pvData, loadData, batteryData, gridData };
   };

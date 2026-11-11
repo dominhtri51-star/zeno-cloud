@@ -95,9 +95,37 @@ function decryptSecret(encryptedText) {
   }
 }
 
+/**
+ * 5. Mật khẩu tài khoản Tổng (Master) & mật khẩu xác nhận xóa.
+ * Đặt biến môi trường ZENO_MASTER_PASSWORD (>= 8 ký tự) hoặc ZENO_MASTER_PASSWORD_HASH (dạng pbkdf2$...).
+ * Trước đây chấp nhận cả 'sungo123' — cũng là mật khẩu mặc định của rất nhiều tài khoản khách,
+ * nên ai biết mật khẩu mặc định cũng vào được quyền Tổng. Khi chưa cấu hình, chỉ còn chấp nhận
+ * mật khẩu Master cũ 'sungo@100%' (kèm cảnh báo) để không khóa chủ hệ thống ngoài cửa.
+ */
+const LEGACY_MASTER_PASSWORD = 'sungo@100%';
+let warnedLegacyMaster = false;
+function safeEqual(a, b) {
+  const x = Buffer.from(String(a)); const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+function verifyMasterPassword(password) {
+  if (!password) return false;
+  const input = String(password).trim();
+  const hash = process.env.ZENO_MASTER_PASSWORD_HASH;
+  if (hash) return verifyPassword(input, hash);
+  const plain = process.env.ZENO_MASTER_PASSWORD;
+  if (plain && plain.length >= 8) return safeEqual(input, plain);
+  if (!warnedLegacyMaster) {
+    warnedLegacyMaster = true;
+    console.warn('⚠️ [Security] Chưa đặt ZENO_MASTER_PASSWORD — tài khoản Tổng đang dùng mật khẩu cũ viết trong mã nguồn. Hãy đặt biến môi trường này.');
+  }
+  return safeEqual(input, LEGACY_MASTER_PASSWORD);
+}
+
 module.exports = {
   hashPassword,
   verifyPassword,
   encryptSecret,
-  decryptSecret
+  decryptSecret,
+  verifyMasterPassword
 };

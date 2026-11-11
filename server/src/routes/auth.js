@@ -1,5 +1,20 @@
 const express = require('express');
+const sessionToken = require('../utils/sessionToken');
 const router = express.Router();
+
+// Ghi nhận mọi phiên đăng nhập do server cấp (zeno_token_*) vào sổ phiên hợp lệ
+router.use((req, res, next) => {
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    try {
+      if (body && body.success !== false && typeof body.token === 'string' && body.token.startsWith('zeno_token_') && res.statusCode < 400) {
+        liveCloud.registerSession(body.token, body.user?.account);
+      }
+    } catch (e) { /* bỏ qua */ }
+    return origJson(body);
+  };
+  next();
+});
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -128,7 +143,7 @@ router.post('/register', async (req, res) => {
 
     // Cấp Token Live Cloud và ánh xạ phiên làm việc cho tài khoản mới
     const masterCloudToken = await liveCloud.getValidToken();
-    const token = `zeno_token_${acc}_${cleanType}_${Date.now()}`;
+    const token = sessionToken.issue(acc, cleanType);
     if (masterCloudToken) {
       liveCloud.setUserCloudToken(acc, masterCloudToken);
       liveCloud.setUserCloudToken(token, masterCloudToken);
@@ -174,12 +189,7 @@ router.post('/login', async (req, res) => {
 
   // 1. Kiểm tra nếu là Tài Khoản Tổng Master (sungo.vn, sungo, admin, zeno_admin, master)
   if (acc === 'sungo.vn' || acc === 'sungo' || acc === 'zeno_admin' || acc === 'admin' || acc === 'master' || acc === 'root') {
-    const isPassValid = (
-      inputPass === 'sungo@100%' || 
-      inputPass === 'sungo123' || 
-      inputPass === 'sungo1234' || 
-      inputPass === 'SolarPass123!'
-    );
+    const isPassValid = security.verifyMasterPassword(inputPass);
     if (!isPassValid) {
       return res.status(400).json({
         success: false,
@@ -187,14 +197,14 @@ router.post('/login', async (req, res) => {
       });
     }
     const masterCloudToken = await liveCloud.getValidToken();
-    const sessionToken = `zeno_token_${acc}_1_${Date.now()}`;
+    const sessToken = sessionToken.issue(acc, 1);
     liveCloud.setUserCloudToken(acc, masterCloudToken);
-    liveCloud.setUserCloudToken(sessionToken, masterCloudToken);
+    liveCloud.setUserCloudToken(sessToken, masterCloudToken);
     liveCloud.setUserCloudToken(masterCloudToken, masterCloudToken);
     return res.json({
       success: true,
       mode: 'LIVE',
-      token: sessionToken,
+      token: sessToken,
       rawCloudToken: masterCloudToken,
       refreshToken: 'master_refresh_' + Date.now(),
       user: {
@@ -209,6 +219,43 @@ router.post('/login', async (req, res) => {
         canAssign: true,
         canViewAll: true,
         company: 'SUNGO Clean Energy Corp',
+        currency: 'VND'
+      }
+    });
+  }
+
+  // 1.5. NGƯỜI DÙNG CUỐI — tài khoản do đại lý tạo trên Zeno (đăng nhập bằng tên đăng nhập hoặc số điện thoại)
+  const endUser = deviceOwnership.verifyEndUserLogin(acc, inputPass);
+  if (endUser) {
+    if (endUser.disabled) {
+      return res.status(403).json({ success: false, message: 'Tài khoản đã bị đại lý tạm khóa. Vui lòng liên hệ đại lý.' });
+    }
+    const role = deviceOwnership.getUserRole(endUser.account);
+    const sessToken = sessionToken.issue(endUser.account, 3);
+    // Lấy sẵn token Sun Wise của đại lý để người dùng xem được ngay (không bắt buộc thành công lúc đăng nhập)
+    const dealerCloudToken = await liveCloud.getValidUserToken(endUser.dealerAccount).catch(() => null);
+    if (dealerCloudToken) liveCloud.setUserCloudToken(sessToken, dealerCloudToken);
+    deviceOwnership.touchEndUserLogin(endUser.account);
+    return res.json({
+      success: true,
+      mode: 'LIVE',
+      provider: 'zeno_end_user',
+      token: sessToken,
+      dealerCloudConnected: Boolean(dealerCloudToken),
+      user: {
+        account: endUser.account,
+        userName: endUser.displayName || endUser.account,
+        cellphone: endUser.phone || '',
+        email: '',
+        userType: 3,
+        isEndUser: true,
+        roleName: role.roleName,
+        dealerAccount: endUser.dealerAccount,
+        stations: role.stations,
+        canConfig: role.canConfig,
+        canAssign: false,
+        canViewAll: false,
+        company: 'Người dùng cuối',
         currency: 'VND'
       }
     });
@@ -254,13 +301,17 @@ router.post('/login', async (req, res) => {
   const rawCloudPass = storedUser?.cloudPassword || dbUser?.cloud_password || '123456';
   const cloudPass = security.decryptSecret(rawCloudPass) || '123456';
   
-  // Xác thực mật khẩu: kiểm tra băm PBKDF2 hoặc mật khẩu chuẩn hệ thống sungo123 / 123456
+  // Xác thực mật khẩu: băm PBKDF2 của chính tài khoản.
+  // ĐÃ BỎ "mật khẩu vạn năng" sungo123 / 123456 (trước đây đăng nhập được MỌI tài khoản bằng 2 mật khẩu này).
   let matchesZenoPassword = Boolean(inputPass && zenoHash && security.verifyPassword(inputPass, zenoHash));
-  if (!matchesZenoPassword && (storedUser || dbUser) && inputPass) {
-    if (inputPass === 'sungo123' || inputPass === '123456' || inputPass === cloudPass) {
+  if (!matchesZenoPassword && !zenoHash && (storedUser || dbUser) && inputPass) {
+    // Tài khoản cũ chưa có mật khẩu Zeno: chấp nhận đúng mật khẩu Cloud ĐÃ LƯU của chính tài khoản đó
+    const storedCloudEnc = storedUser?.cloudPassword || dbUser?.cloud_password;
+    const storedCloudPass = storedCloudEnc ? security.decryptSecret(storedCloudEnc) : null;
+    if (storedCloudPass && inputPass === storedCloudPass) {
       matchesZenoPassword = true;
       if (storedUser && !storedUser.passwordHash) {
-        storedUser.passwordHash = security.hashPassword('sungo123');
+        storedUser.passwordHash = security.hashPassword(inputPass);
         deviceOwnership.saveData();
       }
     }
@@ -407,22 +458,28 @@ router.post('/login', async (req, res) => {
     if (!userCloudToken && (acc === 'sungo.vn' || acc === 'admin' || acc === 'zeno_admin')) {
       userCloudToken = await liveCloud.getValidToken();
     }
+  }
 
+  // Mật khẩu Zeno đúng NHƯNG không vào được Sun Wise bằng mật khẩu Cloud đã lưu (đại lý đã đổi mật khẩu Sun Wise...)
+  // => thử đăng nhập Sun Wise trực tiếp bằng mật khẩu vừa nhập ở bước 4, không cấp phiên "rỗng".
+  if (matchesZenoPassword && userCloudToken) {
     const roleInfo = deviceOwnership.getUserRole(acc);
-    const sessionToken = `zeno_token_${acc}_${roleInfo.userType || 3}_${Date.now()}`;
+    const sessToken = sessionToken.issue(acc, roleInfo.userType || 3);
     if (userCloudToken) {
-      liveCloud.setUserCloudToken(acc, userCloudToken);
-      liveCloud.setUserCloudToken(sessionToken, userCloudToken);
+      const uid = rawUserData?.userId || rawUserData?.id || rawUserData?.iotUserId || dbUser?.user_id || storedUser?.userId || null;
+      liveCloud.setUserCloudToken(acc, userCloudToken, uid);
+      liveCloud.setUserCloudToken(sessToken, userCloudToken);
     }
 
     // Thực hiện Auto-Ingestion đồng bộ trạm & thiết bị về Master sungo.vn
     await performAutoIngestion(acc, cloudPass, inputPass, rawUserData || dbUser || storedUser || {}, userCloudToken);
+    liveCloud.invalidateStationsCache(acc);
 
     return res.json({
       success: true,
       mode: 'LIVE',
       provider: 'zeno_cloud',
-      token: sessionToken,
+      token: sessToken,
       rawCloudToken: userCloudToken,
       user: {
         userId: dbUser?.user_id || storedUser?.userId || 3001,
@@ -471,14 +528,26 @@ router.post('/login', async (req, res) => {
     const userAccount = (data.account || acc).toLowerCase();
     const roleInfo = deviceOwnership.getUserRole(userAccount);
 
-    // Lưu Token Cloud của chính khách hàng này
-    const sessionToken = `zeno_token_${userAccount}_${roleInfo.userType || 3}_${Date.now()}`;
-    liveCloud.setUserCloudToken(userAccount, userCloudToken);
-    liveCloud.setUserCloudToken(sessionToken, userCloudToken);
+    // Tài khoản Sun Wise = ĐẠI LÝ. Lưu (mã hóa) mật khẩu Sun Wise + refresh token để server đọc dữ liệu
+    // thay đại lý cho các người dùng cuối của đại lý, kể cả khi đại lý không mở app.
+    const sessToken = sessionToken.issue(userAccount, roleInfo.userType || 2);
+    const cloudUserId = data.userId || data.id || data.iotUserId || null;
+    liveCloud.setUserCloudToken(userAccount, userCloudToken, cloudUserId);
+    liveCloud.setUserCloudToken(sessToken, userCloudToken);
     liveCloud.setUserCloudToken(userCloudToken, userCloudToken);
+    liveCloud.rememberDealerCloudLogin(userAccount, {
+      password: loginType === 'account' ? inputPass : null,
+      refreshToken: data.refreshToken,
+      expiresInMs: Number(data.accessTokenWillExpiredInMillis) || 7200000,
+      userName: data.userName || data.nickname,
+      email: data.email,
+      cellphone: data.cellphone,
+      userId: cloudUserId
+    });
 
     // CƠ CHẾ TỰ ĐỘNG THU NẠP (AUTO-INGESTION) TÀI KHOẢN VÀ TRẠM CỦA KHÁCH HÀNG
     await performAutoIngestion(userAccount, inputPass, zenoHash || 'sungo123', data, userCloudToken);
+    liveCloud.invalidateStationsCache(userAccount);
 
     const authenticUserEmail = (data.email && !data.email.endsWith('@sungo.vn')) 
       ? data.email 
@@ -488,7 +557,7 @@ router.post('/login', async (req, res) => {
       success: true,
       mode: 'LIVE',
       provider: result.data.provider || 'sunwise',
-      token: sessionToken, // Trả về Session Token đính kèm tài khoản để mọi API đọc đúng 100%!
+      token: sessToken, // Trả về Session Token đính kèm tài khoản để mọi API đọc đúng 100%!
       rawCloudToken: userCloudToken,
       refreshToken: data.refreshToken,
       expiresIn: data.accessTokenWillExpiredAt,
@@ -511,47 +580,8 @@ router.post('/login', async (req, res) => {
     });
   }
 
-  // 4. Nếu Cloud không kết nối được hoặc đăng nhập thất bại, kiểm tra tài khoản offline trong PostgreSQL
-  try {
-    const dbUserRes = await pool.query(
-      'SELECT * FROM customers WHERE LOWER(account) = $1 OR LOWER(email) = $1 OR cellphone = $1 LIMIT 1',
-      [acc]
-    );
-    if (dbUserRes.rows.length > 0) {
-      const u = dbUserRes.rows[0];
-      if (u.password_hash && inputPass && security.verifyPassword(inputPass, u.password_hash)) {
-        const roleInfo = deviceOwnership.getUserRole(u.account);
-        const masterCloudToken = await liveCloud.getValidToken();
-        const userToken = `zeno_token_${u.account}_${u.user_type || 3}_${Date.now()}`;
-        if (masterCloudToken) {
-          liveCloud.setUserCloudToken(u.account, masterCloudToken);
-          liveCloud.setUserCloudToken(userToken, masterCloudToken);
-        }
-        return res.json({
-          success: true,
-          mode: 'LIVE',
-          token: userToken,
-          rawCloudToken: masterCloudToken,
-          user: {
-            userId: u.user_id,
-            account: u.account,
-            userName: u.user_name,
-            email: u.email,
-            cellphone: u.cellphone,
-            userType: u.user_type,
-            roleName: u.role_name,
-            canConfig: roleInfo.canConfig,
-            canAssign: roleInfo.canAssign,
-            canViewAll: roleInfo.canViewAll,
-            company: 'Hộ gia đình',
-            currency: 'VND'
-          }
-        });
-      }
-    }
-  } catch (dbErr) {
-    console.warn('[Login DB Query Warning]:', dbErr.message);
-  }
+  // (ĐÃ BỎ) Đăng nhập "offline" bằng mật khẩu trong PostgreSQL rồi cấp token Cloud của MASTER:
+  // tài khoản đó sẽ thấy toàn bộ trạm của tài khoản Master. Nay bắt buộc đăng nhập được Sun Wise.
 
   // Fallback thông báo lỗi rõ ràng
   const errMsg = result.data?.localMessage || result.data?.message || 'Tài khoản hoặc mật khẩu không chính xác';
@@ -569,13 +599,19 @@ router.post('/login', async (req, res) => {
 router.post('/refresh', async (req, res) => {
   try {
     const authHeader = req.headers['authorization'] || '';
-    const currentToken = req.body.token || authHeader.replace('Bearer ', '');
-    const reqAccount = req.body.account || liveCloud.getAccountFromToken(currentToken) || 'sungo.vn';
+    const currentToken = String(req.body.token || authHeader.replace('Bearer ', '') || '').trim();
+    // BẢO MẬT: chỉ làm mới cho phiên do chính server đã cấp. Tài khoản lấy từ phiên, KHÔNG lấy từ body
+    // (trước đây gửi {account:"sungo.vn"} không cần đăng nhập là nhận được phiên Master + token Cloud thật).
+    if (!currentToken || currentToken.startsWith('demo_token') || !liveCloud.getIssuedSession(currentToken)) {
+      return res.status(401).json({ success: false, message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.' });
+    }
+    const reqAccount = liveCloud.getIssuedSession(currentToken).account;
     
-    // Tự động cấp mới token Cloud Master Gateway thật từ hãng
-    const freshCloudToken = await liveCloud.getValidToken(true);
+    // Tự động cấp mới token Cloud thật từ hãng cho đúng tài khoản người dùng này
+    // (TUYỆT ĐỐI KHÔNG dùng master token sungo123 đè lên tài khoản khách vì hãng sẽ chặn quyền "20210 no rights")
+    const freshCloudToken = await liveCloud.getValidUserToken(reqAccount, true);
     const roleInfo = deviceOwnership.getUserRole(reqAccount);
-    const newToken = `zeno_token_${reqAccount.toLowerCase()}_${roleInfo.userType || 3}_${Date.now()}`;
+    const newToken = sessionToken.issue(reqAccount, roleInfo.userType || 3);
     
     if (freshCloudToken) {
       liveCloud.setUserCloudToken(reqAccount, freshCloudToken);
@@ -591,7 +627,7 @@ router.post('/refresh', async (req, res) => {
       success: true,
       message: 'Đã làm mới token kết nối Cloud Hãng thành công! Hạn dùng 2 tiếng.',
       token: newToken,
-      rawCloudToken: freshCloudToken,
+      
       expiresIn: 7200000,
       user: {
         account: reqAccount,
@@ -881,7 +917,7 @@ router.post('/verify-recovery-otp', async (req, res) => {
 
     // Cấp token tự động đăng nhập
     const roleInfo = deviceOwnership.getUserRole(targetAccount);
-    const token = `zeno_token_${targetAccount}_${Date.now()}`;
+    const token = sessionToken.issue(targetAccount, roleInfo.userType || 3);
 
     return res.json({
       success: true,
@@ -941,6 +977,21 @@ router.post('/recover-by-serial', async (req, res) => {
       }
     }
 
+    // BẢO MẬT: số Serial phải là của một thiết bị đã gán cho CHÍNH tài khoản này.
+    // (Trước đây không kiểm tra gì — nhập tài khoản bất kỳ + serial bất kỳ là đổi được mật khẩu.)
+    const ownedDevice = Object.values(deviceOwnership.data?.devices || {}).find(d => {
+      const sn = String(d.serialNumber || '').trim().toLowerCase();
+      const owner = [d.customer, d.installer].map(x => String(x || '').toLowerCase());
+      return sn && sn === cleanSn.toLowerCase() && owner.includes(String(targetAccount).toLowerCase());
+    });
+    const roleCheck = deviceOwnership.getUserRole(targetAccount);
+    if (!ownedDevice || roleCheck.userType === 1) {
+      return res.status(403).json({
+        success: false,
+        message: 'Số Serial không khớp với thiết bị của tài khoản này. Vui lòng dùng khôi phục bằng mã OTP hoặc liên hệ đại lý.'
+      });
+    }
+
     // Cập nhật mật khẩu băm an toàn
     const hashedPass = security.hashPassword(cleanPass);
     if (deviceOwnership.data.users && deviceOwnership.data.users[targetAccount]) {
@@ -958,7 +1009,7 @@ router.post('/recover-by-serial', async (req, res) => {
     } catch (e) {}
 
     const roleInfo = deviceOwnership.getUserRole(targetAccount);
-    const token = `zeno_token_${targetAccount}_${Date.now()}`;
+    const token = sessionToken.issue(targetAccount, roleInfo.userType || 3);
 
     return res.json({
       success: true,
@@ -986,6 +1037,11 @@ router.post('/recover-by-serial', async (req, res) => {
 
 // Đăng xuất
 router.post('/logout', (req, res) => {
+  const t = String((req.headers['authorization'] || '').replace('Bearer ', '')).trim();
+  if (t && liveCloud.issuedSessions?.[t]) {
+    delete liveCloud.issuedSessions[t];
+    liveCloud.saveSessions();
+  }
   res.json({ success: true, message: 'Đăng xuất thành công' });
 });
 
@@ -1279,7 +1335,7 @@ router.post('/register-sunwise', async (req, res) => {
       cellphone: ''
     });
 
-    const token = `zeno_token_${acc}_3_${Date.now()}`;
+    const token = sessionToken.issue(acc, 3);
     if (cloudToken) {
       liveCloud.setUserCloudToken(acc, cloudToken);
       liveCloud.setUserCloudToken(token, cloudToken);

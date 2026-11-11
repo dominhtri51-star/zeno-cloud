@@ -22,47 +22,8 @@
       "company": "Newtech Solar Solutions Co., Ltd",
       "technicianCode": "DL_NEWTECH",
       "passwordHash": "pbkdf2$100000$c03cc024af9a441d9a806ef5d1d7242c$f27585b82c489828c2804b6db13231bbdeabed1e9123cc1b533ac1d128d1337ba23998692bbdb991a24b888379092d145bb4f23941b67b58bb6093188ac40514",
-      "cloudPassword": "enc$gcm$3fc73e93644839108cf2f43f$83c9b929d16d76507cf8f56a804fb15c$d22702cc39ef",
+      "cloudPassword": "enc$gcm$f08681bbd2a3fa4f18522660$84d0088319ecb9219e151782f9124265$aea58957ba05",
       "createdAt": "2026-08-31 09:25:43"
-    },
-    "newtech": {
-      "userId": 1002,
-      "userName": "Đại Lý Newtech Solar (Nguyễn Hồng Sơn)",
-      "email": "newtech.sg@gmail.com",
-      "cellphone": "0938123456",
-      "userType": 2,
-      "roleName": "🏢 Đại Lý (Dealer)",
-      "company": "Newtech Solar Solutions Co., Ltd",
-      "technicianCode": "DL_NEWTECH",
-      "passwordHash": "pbkdf2$100000$c03cc024af9a441d9a806ef5d1d7242c$f27585b82c489828c2804b6db13231bbdeabed1e9123cc1b533ac1d128d1337ba23998692bbdb991a24b888379092d145bb4f23941b67b58bb6093188ac40514",
-      "cloudPassword": "enc$gcm$1d2e34151fbe5af4a5836ac9$a3ce65b7dc2b967b0a84c898642e3a59$f1677f9b0134",
-      "createdAt": "2026-08-31 09:25:43"
-    },
-    "tuan_solar": {
-      "userId": 1003,
-      "userName": "Đại Lý Tuấn Solar Miền Nam",
-      "email": "tuan.solar@gmail.com",
-      "cellphone": "0918765432",
-      "userType": 2,
-      "roleName": "🏢 Đại Lý (Dealer)",
-      "company": "Tuấn Solar Energy",
-      "technicianCode": "DL_TUANSOLAR",
-      "passwordHash": "pbkdf2$100000$c03cc024af9a441d9a806ef5d1d7242c$f27585b82c489828c2804b6db13231bbdeabed1e9123cc1b533ac1d128d1337ba23998692bbdb991a24b888379092d145bb4f23941b67b58bb6093188ac40514",
-      "cloudPassword": "enc$gcm$b0fffbe6ce7aa66c8bc161f0$aa418b0912333f6309aa15bf0193e71c$8455ae13f45e",
-      "createdAt": "2026-08-31 08:00:00"
-    },
-    "thodien_mientay": {
-      "userId": 1004,
-      "userName": "Đại Lý Trần Văn Hưng (Miền Tây)",
-      "email": "hung.solar@gmail.com",
-      "cellphone": "0933445566",
-      "userType": 2,
-      "roleName": "🏢 Đại Lý (Dealer)",
-      "company": "Thợ Điện Miền Tây",
-      "technicianCode": "DL_MIENTAY",
-      "passwordHash": "pbkdf2$100000$c03cc024af9a441d9a806ef5d1d7242c$f27585b82c489828c2804b6db13231bbdeabed1e9123cc1b533ac1d128d1337ba23998692bbdb991a24b888379092d145bb4f23941b67b58bb6093188ac40514",
-      "cloudPassword": "enc$gcm$0490ae25d7e40ca8b8ce52a7$a7f4af89fdd84eeec17d68d5f7434e07$ee185546176d",
-      "createdAt": "2026-08-31 09:42:26"
     },
     "dangthien": {
       "userId": 1005,
@@ -73,20 +34,20 @@
       "roleName": "🏢 Đại Lý (Dealer)",
       "company": "Thiện Solar",
       "technicianCode": "DL_DANGTHIEN",
-      "passwordHash": "pbkdf2$100000$c03cc024af9a441d9a806ef5d1d7242c$f27585b82c489828c2804b6db13231bbdeabed1e9123cc1b533ac1d128d1337ba23998692bbdb991a24b888379092d145bb4f23941b67b58bb6093188ac40514",
-      "cloudPassword": "enc$gcm$1d2e34151fbe5af4a5836ac9$a3ce65b7dc2b967b0a84c898642e3a59$f1677f9b0134",
+      "passwordHash": "pbkdf2$100000$9945115b84ba18dff55cc4947f24e4d6$4eab3b85d848ae8d49dda0afc3e8fb5d67fa96e18b081dc7c26e3227ea9f926a67de3d95201bd1efb4cd9a2e9fb6d73ee57efd3b55c6d3c49368cfb6cc0df221",
+      "cloudPassword": "enc$gcm$c577719e56ed64710f73e071$a763130e58c317d36118e555bd01ccb1$28f832d3d8c1",
       "createdAt": "2026-09-01 10:00:00"
     },
     "dungkiep": {
       "userId": 1010,
-      "userName": "Chủ Hộ Dũng Kiệp",
+      "userName": "dungkiep",
       "email": "dungkiep@gmail.com",
       "cellphone": "0912345678",
       "userType": 3,
       "roleName": "🏠 Người Tiêu Dùng Cuối (End-User)",
       "company": "Hộ Gia Đình Dũng Kiệp",
       "passwordHash": "pbkdf2$100000$c03cc024af9a441d9a806ef5d1d7242c$f27585b82c489828c2804b6db13231bbdeabed1e9123cc1b533ac1d128d1337ba23998692bbdb991a24b888379092d145bb4f23941b67b58bb6093188ac40514",
-      "cloudPassword": "enc$gcm$ac68f673f222989791e392f9$7c13aa892c379c3d77257aec96907759$5d6d32f6e983",
+      "cloudPassword": "enc$gcm$bb8e289b2b6b5d3dd587487f$c2c3d5c2ea153434dda255da87d754ba$a1a843fdfb5f95b3da1fe7",
       "createdAt": "2026-08-31 07:38:26"
     },
     "vothehien1006": {
@@ -103,14 +64,14 @@
     },
     "sungo123": {
       "userId": 1012,
-      "userName": "Khách Hàng sungo123",
+      "userName": "sungo123",
       "email": "sungo123@sungo.vn",
       "cellphone": "0901112222",
       "userType": 3,
       "roleName": "🏠 Người Tiêu Dùng Cuối (End-User)",
       "company": "Hộ Gia Đình sungoPlant",
       "passwordHash": "pbkdf2$100000$c03cc024af9a441d9a806ef5d1d7242c$f27585b82c489828c2804b6db13231bbdeabed1e9123cc1b533ac1d128d1337ba23998692bbdb991a24b888379092d145bb4f23941b67b58bb6093188ac40514",
-      "cloudPassword": "enc$gcm$61b6556347289aa787935b98$5fdd7df578655736f19d688276aa1a3c$960cf202b0856f77",
+      "cloudPassword": "enc$gcm$7c47bf30a3117647a99fe029$06c4283ce3835e8fc8cab91d1caedea6$eeb51636fadde80d",
       "createdAt": "2026-08-31 11:50:34"
     },
     "haithao": {
@@ -127,14 +88,14 @@
     },
     "phanthao1234": {
       "userId": 1014,
-      "userName": "Chủ Nhà Phan Thảo",
+      "userName": "phanthao1234",
       "email": "phanthao1234@gmail.com",
       "cellphone": "0905556666",
       "userType": 3,
       "roleName": "🏠 Người Tiêu Dùng Cuối (End-User)",
       "company": "Hộ Gia Đình Phan Thảo",
       "passwordHash": "pbkdf2$100000$c03cc024af9a441d9a806ef5d1d7242c$f27585b82c489828c2804b6db13231bbdeabed1e9123cc1b533ac1d128d1337ba23998692bbdb991a24b888379092d145bb4f23941b67b58bb6093188ac40514",
-      "cloudPassword": "enc$gcm$1d2e34151fbe5af4a5836ac9$a3ce65b7dc2b967b0a84c898642e3a59$f1677f9b0134",
+      "cloudPassword": "enc$gcm$eb6cc97ff7b954a5c8b2ce14$2ee1cd5ded4a259a728d50b1b63997f5$c3e07dacf0a1076a",
       "createdAt": "2026-09-02 08:30:00"
     },
     "phuctrung": {
@@ -149,28 +110,6 @@
       "cloudPassword": "enc$gcm$1d2e34151fbe5af4a5836ac9$a3ce65b7dc2b967b0a84c898642e3a59$f1677f9b0134",
       "createdAt": "2026-08-31 11:05:00"
     },
-    "chuhanatest": {
-      "userId": 1016,
-      "userName": "Chủ Nhà Dũng Kiệp (zenoPlant)",
-      "email": "",
-      "cellphone": "0912345678",
-      "userType": 3,
-      "roleName": "🏠 Người Tiêu Dùng Cuối (End-User)",
-      "passwordHash": "pbkdf2$100000$c03cc024af9a441d9a806ef5d1d7242c$f27585b82c489828c2804b6db13231bbdeabed1e9123cc1b533ac1d128d1337ba23998692bbdb991a24b888379092d145bb4f23941b67b58bb6093188ac40514",
-      "cloudPassword": "enc$gcm$1d2e34151fbe5af4a5836ac9$a3ce65b7dc2b967b0a84c898642e3a59$f1677f9b0134",
-      "createdAt": "2026-08-31 08:44:14"
-    },
-    "zeno_home_9200": {
-      "userId": 1017,
-      "userName": "Anh Nam (Chủ Nhà Thảo Điền)",
-      "email": "zeno_home_9200@gmail.com",
-      "cellphone": "0988776655",
-      "userType": 3,
-      "roleName": "🏠 Người Tiêu Dùng Cuối (End-User)",
-      "passwordHash": "pbkdf2$100000$c03cc024af9a441d9a806ef5d1d7242c$f27585b82c489828c2804b6db13231bbdeabed1e9123cc1b533ac1d128d1337ba23998692bbdb991a24b888379092d145bb4f23941b67b58bb6093188ac40514",
-      "cloudPassword": "enc$gcm$1d2e34151fbe5af4a5836ac9$a3ce65b7dc2b967b0a84c898642e3a59$f1677f9b0134",
-      "createdAt": "2026-08-31 09:46:30"
-    },
     "triminh123": {
       "userId": 1018,
       "userName": "triminh123",
@@ -181,6 +120,223 @@
       "passwordHash": "pbkdf2$100000$c03cc024af9a441d9a806ef5d1d7242c$f27585b82c489828c2804b6db13231bbdeabed1e9123cc1b533ac1d128d1337ba23998692bbdb991a24b888379092d145bb4f23941b67b58bb6093188ac40514",
       "cloudPassword": "enc$gcm$1d2e34151fbe5af4a5836ac9$a3ce65b7dc2b967b0a84c898642e3a59$f1677f9b0134",
       "createdAt": "2026-09-02 05:40:48"
+    },
+    "vanhop.pjico@gmail.com": {
+      "userType": 3,
+      "roleName": "Chủ Nhà / Người Dùng Cuối (View-Only)",
+      "userName": "vanhop.pjico@gmail.com",
+      "company": "Hộ gia đình",
+      "passwordHash": "pbkdf2$100000$cccc30ca7cda2cd9e8869a3cee28b2ec$fbd69b759835bc594fa2bdf951531def13a0627ec994f82d76ad0e442b25eabbb04f945dd2d886d4b4888fc12ed9c6762a24cce4adbebdcb83b6adc1e07abb08",
+      "cloudPassword": "enc$gcm$a68e2148ad59a2823623494e$a8f58d26d1b32bbb6d29f533db851111$e24a9da440635f382a8e",
+      "cellphone": "",
+      "email": "",
+      "createdAt": "2026-09-13T01:43:21.273Z"
+    },
+    "quockhanhk9": {
+      "userType": 3,
+      "roleName": "Chủ Nhà / Người Dùng Cuối (View-Only)",
+      "userName": "quockhanhk9",
+      "company": "Hộ gia đình",
+      "passwordHash": "pbkdf2$100000$51f28b7c4ac53392a72dce23661c4a0d$c1122e9fde3f75865adcc063e9c86eee6c46a2d1df36ffe4606821cd421fb665b54baf314c52a31ecb57e0e410ef3c8843e826705618474a4a9ddb5f19ea4834",
+      "cloudPassword": "enc$gcm$907dd11c3e970abcbe7dcea7$a15bb2c885c6b5b3f65f87e83a294bbd$263f38d2fe3ba054ec",
+      "cellphone": "",
+      "email": "",
+      "createdAt": "2026-09-13T07:57:37.981Z"
+    },
+    "anhquanenergy": {
+      "userType": 3,
+      "roleName": "Chủ Nhà / Người Dùng Cuối (View-Only)",
+      "userName": "anhquanenergy",
+      "company": "Hộ gia đình",
+      "passwordHash": "pbkdf2$100000$bb07ad80acc79a13dda2f2e5d58689cc$b4b7918d419cdc0d46f573e59440aaf5d5662d7b848b22a55181169110bcfbc9a4951b28757c930a79e37f9e643cd48e7ecbc433aa4a7d2596edf4c4ef0735bd",
+      "cloudPassword": "enc$gcm$410a2408d171cef22ef4c0eb$9f194a79f53fa8527439de832a25c3ba$a3203b5ecf861bb2a0944708a4",
+      "cellphone": "",
+      "email": "",
+      "createdAt": "2026-09-13T08:18:20.854Z"
+    },
+    "quangteo": {
+      "userType": 3,
+      "roleName": "Chủ Nhà / Người Dùng Cuối (View-Only)",
+      "userName": "quangteo",
+      "company": "Hộ gia đình",
+      "passwordHash": "pbkdf2$100000$6ec84ebc7c79abd533cdb0b1fd51803e$624875b5f38a9c4dbab3784b50b3f88979d0bd754aaadffdb87501f5d0aa2cccb8856d42b300dc16c06a6c9f4620e921362ebd994a28ff8898ea2256d6f68c68",
+      "cloudPassword": "enc$gcm$0d476660abc11af8625ca525$0e72319083f3e5139d1099b83c4dd3dc$896cc0838a47c790",
+      "cellphone": "",
+      "email": "",
+      "createdAt": "2026-09-13T08:38:07.145Z"
+    },
+    "anhquanenergy@gmail.com": {
+      "userType": 3,
+      "roleName": "Chủ Nhà / Người Dùng Cuối (View-Only)",
+      "userName": "anhquanenergy@gmail.com",
+      "company": "Hộ gia đình",
+      "passwordHash": "pbkdf2$100000$6a39c8be8972a5ee06251faa81a04ab9$200efa293699c51ddd793d9ecece06cbabb630af85745c52b231fe5abac9ce9cd8c487bf00091db5222e109b474278ea69ab2ff0c3886d7ad64719d3884bfa8f",
+      "cloudPassword": "enc$gcm$f05a6c2592fa4c10ee7172cb$52f621db152446f1638add63690ae8e9$66fcddc08415f0cb3cf9041301",
+      "cellphone": "",
+      "email": "",
+      "createdAt": "2026-09-16T01:37:53.616Z"
+    },
+    "cuong12345": {
+      "userType": 3,
+      "roleName": "🏠 Người Tiêu Dùng Cuối (End-User)",
+      "userName": "cuong12345",
+      "company": "Hộ Gia Đình",
+      "passwordHash": "pbkdf2$100000$b84349c020aad9ec91bb634a16df1737$c4a1847a8151750464acd112b013350de0fe033cb2a06086ca42346e7963b60daacd00e5432f5091da6d55441875f1188756c3eb3f1aef356d0ce4cc61ef3011",
+      "cloudPassword": "enc$gcm$8fa8f807f225dd76ed079a5c$769a2c9a9c7ea0a4e97466f12e687aa2$2e037d400b9c0ea6",
+      "cellphone": "",
+      "email": "buiphamphuongnhi86@gmail.com",
+      "technicianCode": null,
+      "createdAt": "2026-09-19T10:00:32.740Z"
+    },
+    "pham nguyên": {
+      "userType": 3,
+      "roleName": "🏠 Người Tiêu Dùng Cuối (End-User)",
+      "userName": "pham nguyên",
+      "company": "Hộ Gia Đình",
+      "passwordHash": "pbkdf2$100000$d0ee699693fd58ad31d67572f4acaa72$4be9d7f2f18be221f04e0f41730c032b0086ec131e17d59febd195756b065040aa9982a878348a9a2e0fefa53c9df24308a565665f4c5aa3baed8572daedf176",
+      "cloudPassword": "enc$gcm$dd96035d87338b53cc33e508$868e60590362d32b90acade4b81cdddc$c2cc1280413bf8c8eeaa5924",
+      "cellphone": "931414093",
+      "email": "phamnguyen1992.pn@gmail.com",
+      "technicianCode": null,
+      "createdAt": "2026-09-21T07:04:50.873Z",
+      "phoneLinked": true
+    },
+    "phamnguyen": {
+      "userType": 2,
+      "roleName": "🏢 Đại Lý (Dealer)",
+      "userName": "Phạm Nguyên",
+      "company": "Đại Lý Phân Phối & Lắp Đặt",
+      "passwordHash": "pbkdf2$100000$485b09090957285d907edbba2af5184e$16b23cf6316970ef987f9dae5a2c1d05d1b78214ec34b17aec00ac789c7662c9f76b1744c57a2edb686ccd49554c90b836a93427a15eea961c81214979255b73",
+      "cloudPassword": "enc$gcm$c8a9f7c2e3fc3863f0154052$6e20a4c2d84db05420fdad63f85a9a52$578d470448a195a3",
+      "cellphone": "0931414093",
+      "email": "phamnguyen1992.pn@gmail.com",
+      "technicianCode": "DL_PHAMNGUYEN",
+      "createdAt": "2026-09-21T07:08:38.559Z"
+    },
+    "phamnguyen1992.pn@gmail.com": {
+      "userType": 3,
+      "roleName": "Chủ Nhà / Người Dùng Cuối (View-Only)",
+      "userName": "phamnguyen1992.pn@gmail.com",
+      "company": "Hộ gia đình",
+      "passwordHash": "pbkdf2$100000$f1017485b18a54a946165ddbed20e7f3$e72cecee8197b2b2431fba135d584786fbe4cd3017adf6add6bf9e3737c2910ff7f218967d1c3281192b899ae93af83c51243a86e7952e9b7e7aa9d31a055033",
+      "cloudPassword": "enc$gcm$04bd39ba51c8d3a25d79f4aa$62602dee461648a2c8dc9957f1f426b2$fc59ce83f48f56bfc9d6e0dc",
+      "cellphone": "0931414093",
+      "email": "",
+      "createdAt": "2026-09-21T08:39:17.744Z",
+      "phoneLinked": true
+    },
+    "thethachsolar": {
+      "userType": 2,
+      "roleName": "Thợ Lắp Đặt / Đại Lý (Installer)",
+      "userName": "thethachsolar",
+      "company": "Hộ gia đình",
+      "passwordHash": "pbkdf2$100000$9eeaafc59275de956cf0b24a77f653dc$878cba859f7a9e31dc66f029ee0a18b9c3e0924d7d463f2d0ca3df1f6ccdc33280c5c4a9fcfd028102026aa07e0cb6ebb4dac763f8c3aa7a6b11825d15427bcb",
+      "cloudPassword": "enc$gcm$76a7231d401a3b45a937ea00$2cc60f0fa816c767e2669d2b834b7a8b$cb2e4c0c3d5dec8ac72b",
+      "cellphone": "",
+      "email": "",
+      "createdAt": "2026-09-23T02:51:56.756Z",
+      "technicianCode": "DL_THETHACHSOLAR"
+    },
+    "1234phanthao": {
+      "userType": 2,
+      "roleName": "🏢 Đại Lý (Dealer)",
+      "userName": "Cà Ri",
+      "company": "Đại Lý Phân Phối & Lắp Đặt",
+      "passwordHash": "pbkdf2$100000$beb2e5343024671f9c8f9329ce0527cb$022b89d8ef4f49bfa7af7292a57a3dc4273a752dd6dc5e90d69d500db2a645c69ca6c6365365ac50ffbd059498ff51da3ed01cec99471560ad6653ffdf958e72",
+      "cloudPassword": "enc$gcm$cf0909419d7534b0c9c703d5$81861e361348d04939675ab327f0fa67$69f21594dcab821032",
+      "cellphone": "",
+      "email": "",
+      "technicianCode": "DL_1234PHANTHAO",
+      "createdAt": "2026-09-27T01:15:08.877Z"
+    },
+    "phanthivui": {
+      "userType": 3,
+      "roleName": "Chủ Nhà / Người Dùng Cuối (View-Only)",
+      "userName": "phanthivui",
+      "company": "Hộ gia đình",
+      "passwordHash": "pbkdf2$100000$5d3b8cd18f7bca3ab5cd283c62d5af43$7a7a5151025a1d88199aa4b3a0f0013497f9a17461075dac338d995d8fa5274c9b34dbd941027ea22f211bd3d2e9b24bb8f5b6b1d833443d186da0f25401c7b4",
+      "cloudPassword": "enc$gcm$b63b9d066dbd691dfd45d8bb$6a7b7ad732df0792404b86944ae80835$27a0ecc0b5c31a9b7a4b",
+      "cellphone": "",
+      "email": "",
+      "createdAt": "2026-09-27T01:19:42.703Z"
+    },
+    "dientunuoc": {
+      "userType": 3,
+      "roleName": "Chủ Nhà / Người Dùng Cuối (View-Only)",
+      "userName": "dientunuoc",
+      "company": "Hộ gia đình",
+      "passwordHash": "pbkdf2$100000$fdaa307f7a8c2e3aaddbe3e7287c74f2$96073512acf781ec84fa8e16c0a91675366796ddf1e00a9193a53ab5e6c07513513348c827bfe939f88c828ce1bcea9c473ccffab23d3a7bb2ddff8687496683",
+      "cloudPassword": "enc$gcm$37f1217491d71ba82456e253$b48e4dc1427cd331219fb47a19343af1$8932061c3fc8757e3bcb6179159573f9034cf9bf",
+      "cellphone": "",
+      "email": "",
+      "createdAt": "2026-10-09T10:51:53.318Z"
+    },
+    "athien1234": {
+      "userType": 3,
+      "roleName": "Chủ Nhà / Người Dùng Cuối (View-Only)",
+      "userName": "athien1234",
+      "company": "Hộ gia đình",
+      "passwordHash": "pbkdf2$100000$8674f59988848efe3fcdb56832993fcb$350ce521e21bdf8d26a746dd08515005de631306b02692c7c1053d77cbd05c805b509dc74c51d559e3cd1648dee3a7552aa29a84005e897770bcf4a24db43b05",
+      "cloudPassword": "enc$gcm$18caef68b3ee77821a41f520$63adfb79a724f40ebde5c00b65704b77$0d917ed41857c917218a",
+      "cellphone": "",
+      "email": "",
+      "createdAt": "2026-10-13T05:13:06.985Z"
+    },
+    "haingo": {
+      "userType": 3,
+      "roleName": "Chủ Nhà / Người Dùng Cuối (View-Only)",
+      "userName": "haingo",
+      "company": "Hộ gia đình",
+      "passwordHash": "pbkdf2$100000$876be27689abbbafe47afeb3f63f2f15$ea6f7b635b7b68eaab49df6853d18c902a646a323d3f757e44409a867b16aa221abe3f083d5f511be84c1cbb477112a732096534fd1538bd7fce664f3be407ca",
+      "cloudPassword": "enc$gcm$9957ebee77ba245ca8a00486$a38134fb3c38ab118e9051452645f623$842ac0ba1a9c4915e5565da2f507ec2ee6",
+      "cellphone": "",
+      "email": "",
+      "createdAt": "2026-10-16T13:27:25.903Z"
+    },
+    "nhaxe123": {
+      "createdAt": "2026-10-25T13:38:01.896Z",
+      "userType": 2,
+      "roleName": "Thợ Lắp Đặt / Đại Lý (Installer)",
+      "cloudPassword": "enc$gcm$cdec2d31487eb134c69cd370$959f16e05ac52f62d7f062b82c2a9346$34030fe5d2e25ddfeb31",
+      "lastCloudLoginAt": "2026-10-25T13:38:01.897Z",
+      "userName": "nhaxe123",
+      "passwordHash": "pbkdf2$100000$b9660e8f28e067e59ac8dcd9a7f4bff3$986c6ccad6138aa679d12fdd593bf01484d6f9f708266db1fda296c3a15db833616e98517b1ceea332a12f9112d00c6c23c697e4b9058bc07e98882c6cca9b86",
+      "technicianCode": "DL_NHAXE123"
+    },
+    "chihien": {
+      "createdAt": "2026-11-01T04:00:21.553Z",
+      "userType": 2,
+      "roleName": "🏢 Đại Lý (Tài khoản Sun Wise)",
+      "cloudPassword": "enc$gcm$2fe833c4b3c7e47ba10c84c5$54d623173cb8360c4f025752450eeb09$d4b8b98ac038759e",
+      "lastCloudLoginAt": "2026-11-01T04:00:21.553Z",
+      "userName": "chihien",
+      "passwordHash": "pbkdf2$100000$bb0f03846c01e6f8e93e228a1119c07a$0b767daad7e1d5f1d92f71f205ac78e5ccbc85c0f7a0a66f62e386ba3c1be92add572ef57884c5263567010f3dcd2e55e22b4253c003ef4d55fae01f0d9a3be9"
+    },
+    "cobe123": {
+      "createdAt": "2026-11-02T00:54:34.956Z",
+      "userType": 2,
+      "roleName": "🏢 Đại Lý (Tài khoản Sun Wise)",
+      "cloudPassword": "enc$gcm$aee08ab5d6764819a9c6c44c$917356563150577b9d1713efca25df32$e1d39e5120c65371",
+      "lastCloudLoginAt": "2026-11-02T00:54:34.956Z",
+      "userName": "cobe123",
+      "passwordHash": "pbkdf2$100000$3f9a43d42037aefe13fb368c513db78c$5dd503ff526295395b2f30afcc54ca9777b0b2031713ae6a6a1180c78bc148a96efddd07a1e07bfe83e08de9b935b1feabb49fb6d0238c4b662cee20c77dc9ba"
+    },
+    "phamkhanhvy18072024@gmail.com": {
+      "createdAt": "2026-11-03T12:04:39.317Z",
+      "userType": 2,
+      "roleName": "🏢 Đại Lý (Tài khoản Sun Wise)",
+      "cloudPassword": "enc$gcm$59bde912e5724b17230957e7$5930655ba64a3afcbd345e070e638d66$8e60ad147c40ad0300",
+      "lastCloudLoginAt": "2026-11-03T12:04:39.318Z",
+      "userName": "phamkhanhvy18072024@gmail.com",
+      "passwordHash": "pbkdf2$100000$4d4fcdcf8f4474a8969ddf9f314b1b03$bb8848e4047d40fb4c3941a2dd51c679d69e26d18be72530677e770f2064c4684a12ad876a3fe5bbf97542f7b59423c4cf59edf4834501ddb4128deab1a9670d"
+    },
+    "hoaphutho": {
+      "userType": 3,
+      "roleName": "🏠 Người Tiêu Dùng Cuối (End-User)",
+      "userName": "hoaphutho",
+      "cellphone": "0839888986",
+      "email": "hoaphutho@gmail.com",
+      "phoneLinked": true
     }
   },
   "devices": {
@@ -205,14 +361,12 @@
       "stationId": "498807992005656576",
       "stationName": "zenoPlant",
       "distributor": "sungo.vn",
-      "installer": "newtech.sg",
+      "installer": "",
       "customer": "dungkiep",
       "isConfigLocked": false,
       "status": "ONLINE",
       "autoIngestedAt": "2026-08-31T07:38:26.965Z",
-      "sharedInstallers": [
-        "newtech.sg"
-      ]
+      "sharedInstallers": []
     },
     "515402924184276992": {
       "deviceId": "515402924184276992",
@@ -221,14 +375,12 @@
       "stationId": "498807992005656576",
       "stationName": "zenoPlant",
       "distributor": "sungo.vn",
-      "installer": "newtech.sg",
-      "customer": "dungkiep",
+      "installer": "",
+      "customer": "vanhop.pjico@gmail.com",
       "isConfigLocked": false,
       "status": "ONLINE",
       "autoIngestedAt": "2026-08-31T07:38:26.965Z",
-      "sharedInstallers": [
-        "newtech.sg"
-      ]
+      "sharedInstallers": []
     },
     "495450468187602944": {
       "deviceId": "495450468187602944",
@@ -253,15 +405,12 @@
       "stationId": "178817432746558411",
       "stationName": "phúc trung",
       "distributor": "sungo.vn",
-      "installer": "tuan_solar",
+      "installer": "",
       "customer": "phuctrung",
       "isConfigLocked": false,
       "status": "OFFLINE",
       "claimedAt": "2026-08-31T11:05:27.468Z",
-      "sharedInstallers": [
-        "tuan_solar",
-        "thodien_mientay"
-      ]
+      "sharedInstallers": []
     },
     "500684576882917376": {
       "deviceId": "500684576882917376",
@@ -270,14 +419,12 @@
       "stationId": "500684576857751552",
       "stationName": "zeno ivtPlant",
       "distributor": "sungo.vn",
-      "installer": "thodien_mientay",
+      "installer": "",
       "customer": "haithao",
       "isConfigLocked": false,
       "status": "ONLINE",
       "autoIngestedAt": "2026-09-02T08:00:00.000Z",
-      "sharedInstallers": [
-        "thodien_mientay"
-      ]
+      "sharedInstallers": []
     },
     "493253693041246209": {
       "deviceId": "493253693041246209",
@@ -286,36 +433,268 @@
       "stationId": "493253693016080385",
       "stationName": "ZenoPlant",
       "distributor": "sungo.vn",
-      "installer": "thodien_mientay",
+      "installer": "",
       "customer": "phanthao1234",
       "isConfigLocked": false,
       "status": "ONLINE",
       "autoIngestedAt": "2026-09-02T08:30:00.000Z",
+      "sharedInstallers": []
+    },
+    "520501135248953344": {
+      "deviceId": "520501135248953344",
+      "serialNumber": "7037186607-1",
+      "dtuCode": "70371866074105566686",
+      "stationId": "520501135215398912",
+      "stationName": "Quốc khánh 13/9/2026Plant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "quockhanhk9",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-13T07:57:37.981Z"
+    },
+    "520178288727134209": {
+      "deviceId": "520178288727134209",
+      "serialNumber": "9870085707-1",
+      "dtuCode": "98700857079350434773",
+      "stationId": "520178288689385472",
+      "stationName": "A Dậu Cát TiênPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "anhquanenergy",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-13T08:18:20.854Z"
+    },
+    "508845384510963713": {
+      "deviceId": "508845384510963713",
+      "serialNumber": "9257456207-1",
+      "dtuCode": "92574562076473899294",
+      "stationId": "508845384359968769",
+      "stationName": "athanhdakho88Plant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "anhquanenergy",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-13T08:18:20.854Z"
+    },
+    "513922811532640257": {
+      "deviceId": "513922811532640257",
+      "serialNumber": "1132248192-1",
+      "dtuCode": "11322481928415076879",
+      "stationId": "513922811440365569",
+      "stationName": "quảng tânPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "anhquanenergy",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-13T08:18:20.854Z"
+    },
+    "513519678680961025": {
+      "deviceId": "513519678680961025",
+      "serialNumber": "5080139272-1",
+      "dtuCode": "50801392728248925982",
+      "stationId": "513519678647406593",
+      "stationName": "chú teoPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "quangteo",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-13T08:38:07.145Z"
+    },
+    "DEV-474381873265475585": {
+      "deviceId": "DEV-474381873265475585",
+      "serialNumber": "SN-474381873265475585",
+      "dtuCode": "",
+      "stationId": "474381873265475585",
+      "stationName": "Quang tèo inverter 7.5 KWHPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "quangteo",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-13T08:38:07.145Z"
+    },
+    "DEV-507772166941409281": {
+      "deviceId": "DEV-507772166941409281",
+      "serialNumber": "SN-507772166941409281",
+      "dtuCode": "",
+      "stationId": "507772166941409281",
+      "stationName": "quang tèoPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "quangteo",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-13T08:38:07.145Z"
+    },
+    "DEV-376312895641714688": {
+      "deviceId": "DEV-376312895641714688",
+      "serialNumber": "SN-376312895641714688",
+      "dtuCode": "",
+      "stationId": "376312895641714688",
+      "stationName": "quangteoinverter 7.5KWPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "quangteo",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-13T08:38:07.145Z"
+    },
+    "DEV-335722506618896384": {
+      "deviceId": "DEV-335722506618896384",
+      "serialNumber": "SN-335722506618896384",
+      "dtuCode": "",
+      "stationId": "335722506618896384",
+      "stationName": "quangteoPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "quangteo",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-13T08:38:07.145Z"
+    },
+    "DEV-479954464281690113": {
+      "deviceId": "DEV-479954464281690113",
+      "serialNumber": "SN-479954464281690113",
+      "dtuCode": "",
+      "stationId": "479954464281690113",
+      "stationName": "tèo inverter 7.5 kwhPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "quangteo",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-13T08:38:07.145Z"
+    },
+    "DEV-470195862163652608": {
+      "deviceId": "DEV-470195862163652608",
+      "serialNumber": "SN-470195862163652608",
+      "dtuCode": "",
+      "stationId": "470195862163652608",
+      "stationName": "thầy huỳnh inverter 7.5KW 25/4/2026Plant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "quangteo",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-13T08:38:07.145Z"
+    },
+    "522746923559653376": {
+      "deviceId": "522746923559653376",
+      "serialNumber": "7055568598-1",
+      "dtuCode": "70555685980081528079",
+      "stationId": "522746923530293249",
+      "stationName": "cuong1Plant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "cuong12345",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-19T12:19:37.678Z"
+    },
+    "507095210071654400": {
+      "deviceId": "507095210071654400",
+      "serialNumber": "6581530612-1",
+      "dtuCode": "65815306126501102204",
+      "stationId": "507095210029711360",
+      "stationName": "chú hưngPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-23T02:51:56.756Z"
+    },
+    "508901365387329536": {
+      "deviceId": "508901365387329536",
+      "serialNumber": "9679695656-1",
+      "dtuCode": "96796956562056303625",
+      "stationId": "508901365286666240",
+      "stationName": "PhanThiVuiPlant",
+      "distributor": "sungo.vn",
+      "installer": "dangthien",
+      "customer": "phanthivui",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-09-27T01:19:42.703Z",
       "sharedInstallers": [
-        "thodien_mientay"
+        "dangthien"
       ]
+    },
+    "528065149340454912": {
+      "deviceId": "528065149340454912",
+      "dtuCode": "13374112142488020911",
+      "serialNumber": "1337411214-1",
+      "stationId": "528065149298511872",
+      "stationName": "quán bị a thôn 2 tuy ducPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "anhquanenergy",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "claimedAt": "2026-10-04T09:02:36.926Z"
+    },
+    "179277033500370096": {
+      "deviceId": "179277033500370096",
+      "dtuCode": "49799468585810252237",
+      "serialNumber": "4979946858-1",
+      "stationId": "179277033500114096",
+      "stationName": "Trạm DTU 252237",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "sungo123",
+      "isConfigLocked": false,
+      "status": "OFFLINE",
+      "claimedAt": "2026-10-23T15:45:35.003Z"
+    },
+    "536127171122663424": {
+      "deviceId": "536127171122663424",
+      "serialNumber": "5313461781-1",
+      "dtuCode": "53134617813431374970",
+      "stationId": "536127171093303297",
+      "stationName": "a Lâm tiên hoàngPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-11-01T15:50:26.466Z"
+    },
+    "502754432767721473": {
+      "deviceId": "502754432767721473",
+      "serialNumber": "1140355918-1",
+      "dtuCode": "11403559184043416010",
+      "stationId": "502754432738361344",
+      "stationName": "Cô béPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-11-02T00:54:35.276Z"
+    },
+    "539046655826034689": {
+      "deviceId": "539046655826034689",
+      "serialNumber": "9290437109-1",
+      "dtuCode": "92904371092613910444",
+      "stationId": "539046655792480257",
+      "stationName": "HoaphuthoPlant",
+      "distributor": "sungo.vn",
+      "installer": "",
+      "customer": "",
+      "isConfigLocked": false,
+      "status": "ONLINE",
+      "autoIngestedAt": "2026-11-03T12:04:39.643Z"
     }
   },
   "shares": [
     {
-      "shareId": "SH-1788172948153",
-      "stationId": "498807992005656576",
-      "customerAccount": "dungkiep",
-      "dealerAccount": "newtech.sg",
-      "dealerName": "Đại Lý Newtech Solar (Nguyễn Hồng Sơn)",
-      "dealerEmail": "newtech.sg@gmail.com",
-      "dealerCompany": "Newtech Solar Solutions Co., Ltd",
-      "permissions": [
-        "VIEW",
-        "CONFIG"
-      ],
-      "createdAt": "2026-08-31T10:42:28.153Z",
-      "updatedAt": "2026-08-31T10:42:44.906Z"
-    },
-    {
-      "shareId": "SH-1788172948154",
+      "shareId": "SH-ASSIGN-1789268355168",
       "stationId": "495450468162437120",
-      "customerAccount": "vothehien1006",
       "dealerAccount": "newtech.sg",
       "dealerName": "Đại Lý Newtech Solar (Nguyễn Hồng Sơn)",
       "dealerEmail": "newtech.sg@gmail.com",
@@ -324,48 +703,21 @@
         "VIEW",
         "CONFIG"
       ],
-      "createdAt": "2026-08-31T10:45:00.000Z"
+      "createdAt": "2026-09-13T02:59:15.168Z"
     },
     {
-      "shareId": "SH-1788172948156",
-      "stationId": "500684576857751552",
-      "customerAccount": "haithao",
-      "dealerAccount": "thodien_mientay",
-      "dealerName": "Đại Lý Trần Văn Hưng (Miền Tây)",
-      "dealerEmail": "hung.solar@gmail.com",
-      "dealerCompany": "Thợ Điện Miền Tây",
+      "shareId": "SH-1791544044019",
+      "stationId": "508901365286666240",
+      "customerAccount": "phanthivui",
+      "dealerAccount": "dangthien",
+      "dealerName": "Đại Lý Nguyễn Đăng Thiện",
+      "dealerEmail": "dangthien@gmail.com",
+      "dealerCompany": "Thiện Solar",
       "permissions": [
         "VIEW",
         "CONFIG"
       ],
-      "createdAt": "2026-09-02T08:00:00.000Z"
-    },
-    {
-      "shareId": "SH-1788172948157",
-      "stationId": "493253693016080385",
-      "customerAccount": "phanthao1234",
-      "dealerAccount": "thodien_mientay",
-      "dealerName": "Đại Lý Trần Văn Hưng (Miền Tây)",
-      "dealerEmail": "hung.solar@gmail.com",
-      "dealerCompany": "Thợ Điện Miền Tây",
-      "permissions": [
-        "VIEW",
-        "CONFIG"
-      ],
-      "createdAt": "2026-09-02T08:30:00.000Z"
-    },
-    {
-      "shareId": "SH-ASSIGN-1789194732824",
-      "stationId": "178817432746558411",
-      "dealerAccount": "tuan_solar",
-      "dealerName": "Đại Lý Tuấn Solar Miền Nam",
-      "dealerEmail": "tuan.solar@gmail.com",
-      "dealerCompany": "Tuấn Solar Energy",
-      "permissions": [
-        "VIEW",
-        "CONFIG"
-      ],
-      "createdAt": "2026-09-12T06:32:12.824Z"
+      "createdAt": "2026-10-09T11:07:24.019Z"
     }
   ],
   "technicianCodes": [
@@ -400,6 +752,75 @@
   ],
   "deletedStations": [],
   "deletedDevices": [],
-  "deletedUsers": [],
-  "dealerDeletedDevices": {}
+  "deletedUsers": [
+    "zeno_home_9200",
+    "newtech",
+    "tuan_solar",
+    "chuhanatest",
+    "thodien_mientay"
+  ],
+  "dealerDeletedDevices": {},
+  "endUsers": {
+    "vuchomoi": {
+      "account": "vuchomoi",
+      "displayName": "Vũ chợ mới",
+      "phone": "",
+      "passwordHash": "pbkdf2$100000$42d37c729634c92e9a1468dbef26473e$1d02284c0ab571fce896ee9d964493d944c02d02897e874cfbfefe95018f57dd3547be04d7ad1a620923e5f359610fd0cc9b9c6ebe402cdacf255b1c746d3a31",
+      "dealerAccount": "anhquanenergy",
+      "disabled": false,
+      "stations": [
+        {
+          "stationId": "538667650112524289",
+          "stationName": "angiangchomoiPlant",
+          "permission": "VIEW",
+          "deviceIds": [
+            "538667650150273024"
+          ],
+          "serialNumbers": [
+            "6415187370-1"
+          ]
+        }
+      ],
+      "createdAt": "2026-11-02T14:29:05.216Z",
+      "updatedAt": "2026-11-02T14:29:05.216Z",
+      "lastLoginAt": "2026-11-02T14:30:30.570Z"
+    },
+    "hoaphutho": {
+      "account": "hoaphutho",
+      "displayName": "Hòa",
+      "phone": "",
+      "passwordHash": "pbkdf2$100000$601b07ae694596d52bff460e3ed5d8f2$54c00c37e2d3590e28c187add45b74c288a32dbf59849da12ca12e04030d37b72727cfad78bd71d7c8bbb60bb6dce75ebbb545e9179bba5c08d748caf6cb2e87",
+      "dealerAccount": "phamkhanhvy18072024@gmail.com",
+      "disabled": false,
+      "stations": [
+        {
+          "stationId": "539046655792480257",
+          "stationName": "HoaphuthoPlant",
+          "permission": "VIEW",
+          "deviceIds": [
+            "539046655826034689"
+          ],
+          "serialNumbers": [
+            "9290437109-1"
+          ]
+        }
+      ],
+      "createdAt": "2026-11-04T08:33:12.569Z",
+      "updatedAt": "2026-11-04T08:33:12.569Z",
+      "lastLoginAt": "2026-11-04T08:35:06.078Z"
+    }
+  },
+  "stationDealers": {
+    "454586755050340353": "sungo123",
+    "502771192778686465": "nhaxe123",
+    "520178288689385472": "anhquanenergy",
+    "536127171093303297": "anhquanenergy",
+    "508845384359968769": "anhquanenergy",
+    "528065149298511872": "anhquanenergy",
+    "513922811440365569": "anhquanenergy",
+    "494817020255109120": "chihien",
+    "502754432738361344": "cobe123",
+    "538667650112524289": "anhquanenergy",
+    "539046655792480257": "phamkhanhvy18072024@gmail.com"
+  }
 }

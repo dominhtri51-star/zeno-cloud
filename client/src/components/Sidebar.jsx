@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, Users, Layers, Zap, AlertTriangle, Settings, UserPlus, HelpCircle } from 'lucide-react';
+import { LayoutDashboard, Users, Layers, Zap, AlertTriangle, Settings, UserPlus, HelpCircle, UserCheck } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -19,23 +19,24 @@ export default function Sidebar({ currentPage, onNavigate }) {
       { id: 'dashboard', label: 'Bảng Điều Khiển', icon: LayoutDashboard },
       { id: 'stations', label: 'Giám Sát Trạm & Kho Máy', icon: Zap },
       { id: 'customers', label: 'Quản Lý Đại Lý & Khách', icon: Users, badge: 'Full' },
+      { id: 'end-users', label: 'Người Dùng Cuối', icon: UserCheck },
       { id: 'alarms', label: 'Cảnh Báo & Sự Cố', icon: AlertTriangle },
       { id: 'public-register', label: 'Cổng Tự Đăng Ký', icon: UserPlus },
       { id: 'settings', label: 'Cài Đặt & Kết Nối API', icon: Settings },
     ];
   } else if (userType === 2) {
     // 🏢 2. ĐẠI LÝ (DEALER) - Quản lý trạm phụ trách & khách hàng của đại lý
-    menuTitle = '🏢 MENU ĐẠI LÝ (DEALER)';
+    menuTitle = '🏢 ĐẠI LÝ (TÀI KHOẢN SUN WISE)';
     menuItems = [
       { id: 'dashboard', label: 'Bảng Điều Khiển', icon: LayoutDashboard },
-      { id: 'stations', label: 'Trạm Phụ Trách & Cấu Hình', icon: Zap },
-      { id: 'customers', label: 'Khách Hàng Của Đại Lý', icon: Users },
+      { id: 'stations', label: 'Trạm & Thiết Bị Sun Wise', icon: Zap },
+      { id: 'end-users', label: 'Người Dùng Cuối', icon: UserCheck },
       { id: 'alarms', label: 'Cảnh Báo & Sự Cố', icon: AlertTriangle },
       { id: 'settings', label: 'Cài Đặt & Đơn Giá', icon: Settings },
     ];
   } else {
     // 🏠 3. NGƯỜI TIÊU DÙNG CUỐI (END-USER) - Giám sát điện mặt trời & pin lưu trữ gia đình
-    menuTitle = '🏠 NGƯỜI TIÊU DÙNG CUỐI';
+    menuTitle = '🏠 NGƯỜI DÙNG CUỐI';
     menuItems = [
       { id: 'dashboard', label: 'Bảng Điều Khiển Trạm', icon: LayoutDashboard },
       { id: 'stations', label: 'Trạm & Pin Lưu Trữ', icon: Zap },

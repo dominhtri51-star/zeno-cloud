@@ -5,6 +5,79 @@ const liveCloud = require('../services/liveCloud');
 const deviceOwnership = require('../services/deviceOwnership');
 const systemSettings = require('../services/systemSettings');
 const { pool } = require('../db');
+const mockData = require('../mockData');
+
+// ============ PHÂN QUYỀN NGƯỜI DÙNG CUỐI (tài khoản do đại lý tạo trên Zeno) ============
+// Người dùng cuối chỉ được: xem các trạm đã gán; cài đặt inverter CHỈ khi trạm đó được cấp quyền CONFIG.
+// Mọi thao tác quản trị (thu nạp máy, xóa, gán, chia sẻ, Wi-Fi...) đều bị chặn.
+const END_USER_ROUTES = {
+  'GET /': null,
+  'GET /details': 'VIEW',
+  'GET /energy/flow': 'VIEW',
+  'GET /energy/history': 'VIEW',
+  'GET /energy/stats': 'VIEW',
+  'GET /history-24h': 'VIEW',
+  'GET /config/current': 'VIEW',
+  'POST /config/read': 'VIEW',
+  'POST /config/verify': 'VIEW',
+  'GET /diagnostics': 'VIEW',
+  'GET /config/schema': 'VIEW',
+  'POST /config/refresh': 'VIEW',
+  'POST /fast-report/start': 'VIEW',
+  'GET /settings': 'VIEW',
+  'POST /settings': 'CONFIG',
+  'POST /config/write': 'CONFIG',
+  'POST /config/batch-write': 'CONFIG'
+};
+const ROUTES_NEEDING_TARGET = new Set(['GET /details', 'GET /history-24h', 'GET /config/current', 'POST /config/read',
+  'POST /config/verify', 'GET /diagnostics', 'GET /config/schema', 'POST /config/refresh', 'POST /fast-report/start', 'GET /settings', 'POST /settings', 'POST /config/write', 'POST /config/batch-write']);
+
+router.use((req, res, next) => {
+  const token = String(req.headers['authorization'] || '').replace('Bearer ', '').trim();
+  const routeKey = `${req.method} ${req.path.replace(/\/+$/, '') || '/'}`;
+
+  // Lưu cài đặt dự án (đơn giá, công suất...) bắt buộc phải đăng nhập
+  if (routeKey === 'POST /settings' && (!token || token.startsWith('demo_token') || !liveCloud.getIssuedSession(token))) {
+    return res.status(401).json({ code: 401, success: false, message: 'Cần đăng nhập để lưu cài đặt dự án.' });
+  }
+  if (!token || token.startsWith('demo_token')) return next();
+
+  const account = liveCloud.getAccountFromToken(token);
+  const role = deviceOwnership.getUserRole(account);
+  if (!role.isEndUser) return next();
+
+  if (!(routeKey in END_USER_ROUTES)) {
+    return res.status(403).json({ code: 403, success: false, message: 'Tài khoản người dùng cuối không có quyền thực hiện thao tác này. Vui lòng liên hệ đại lý.' });
+  }
+  const need = END_USER_ROUTES[routeKey];
+  if (!need) return next();
+
+  const src = { ...(req.query || {}), ...(req.body || {}) };
+  const targets = [];
+  if (src.stationId) targets.push({ stationId: String(src.stationId) });
+  if (src.deviceId) targets.push({ deviceId: String(src.deviceId) });
+  for (const id of String(src.deviceIds || '').split(',').map(x => x.trim()).filter(Boolean)) targets.push({ deviceId: id });
+
+  if (targets.length === 0) {
+    if (ROUTES_NEEDING_TARGET.has(routeKey)) {
+      return res.status(400).json({ code: 400, success: false, message: 'Thiếu mã trạm hoặc thiết bị.' });
+    }
+    return next(); // vd /energy/flow không truyền trạm => server tự chọn trong các trạm đã gán
+  }
+  for (const t of targets) {
+    // stationId trên /energy/flow có thể là deviceId/serial => thử cả hai cách
+    const perm = deviceOwnership.endUserPermission(account, t)
+      || (t.stationId ? deviceOwnership.endUserPermission(account, { deviceId: t.stationId }) : null);
+    if (!perm) {
+      return res.status(403).json({ code: 403, success: false, message: 'Bạn không có quyền với trạm / thiết bị này.' });
+    }
+    if (need === 'CONFIG' && perm !== 'CONFIG') {
+      return res.status(403).json({ code: 403, success: false, permission: perm, message: '🔒 Tài khoản của bạn chỉ được XEM trạm này. Liên hệ đại lý để được cấp quyền cài đặt.' });
+    }
+  }
+  req.endUserAccess = { account, permission: need };
+  return next();
+});
 
 // 0. Lấy danh sách trạm kèm thiết bị con (GET /api/stations)
 router.get('/', async (req, res) => {
@@ -19,8 +92,7 @@ router.get('/', async (req, res) => {
   const isDealer = roleInfo.userType === 2;
   const currentAccLower = String(currentUserAccount || '').toLowerCase().trim();
 
-  // Nạp lại dữ liệu persistent mới nhất
-  deviceOwnership.data = deviceOwnership.loadData();
+  // 1.5 Đọc dữ liệu phân quyền từ bộ nhớ RAM đồng bộ GCS (không ghi đè bằng tệp đĩa cũ mỗi request)
   const claimedDevices = Object.values(deviceOwnership.data?.devices || {});
   const usersMap = deviceOwnership.data?.users || {};
   const sharesList = Array.isArray(deviceOwnership.data?.shares) ? deviceOwnership.data.shares : [];
@@ -40,8 +112,8 @@ router.get('/', async (req, res) => {
     if (!dealerAcc) {
       return {
         account: '',
-        name: '👑 Tổng Quản Lý Trực Tiếp',
-        company: 'SUNGO Solar Corp',
+        name: '',
+        company: '',
         isMasterDirect: true
       };
     }
@@ -49,8 +121,8 @@ router.get('/', async (req, res) => {
     if (clean === 'none' || clean === 'null' || clean === '' || clean === 'sungo.vn') {
       return {
         account: '',
-        name: '👑 Tổng Quản Lý Trực Tiếp',
-        company: 'SUNGO Solar Corp',
+        name: '',
+        company: '',
         isMasterDirect: true
       };
     }
@@ -78,10 +150,21 @@ router.get('/', async (req, res) => {
     };
   };
 
-  // 2. Quét trạm trực tiếp từ Cloud Hãng qua Master Gateway
+  // 2. Quét trạm trực tiếp từ Cloud Hãng (Master gộp thêm các trạm đại lý cấp dưới đã liên kết Cloud)
   let cloudStations = [];
   try {
     cloudStations = await liveCloud.getUserStationsAndDevices(token);
+    if (isMaster) {
+      const dealerStations = await liveCloud.getAllManagedDealerStations().catch(() => []);
+      const seenIds = new Set((cloudStations || []).map(s => String(s.stationId)));
+      for (const ds of (dealerStations || [])) {
+        const sId = String(ds.stationId);
+        if (!seenIds.has(sId)) {
+          seenIds.add(sId);
+          cloudStations.push(ds);
+        }
+      }
+    }
   } catch (e) {
     console.warn('[GET /api/stations Cloud Warn]:', e.message);
   }
@@ -97,27 +180,33 @@ router.get('/', async (req, res) => {
         return;
       }
 
+      const defaultInstaller = (st.cloudOwnerAccount && st.cloudOwnerAccount !== 'sungo.vn')
+        ? st.cloudOwnerAccount
+        : (deviceOwnership.getStationDealer(sId) || '');
+      const defaultDealerInfo = getDealerInfo(defaultInstaller);
+
       // QUẢN LÝ THEO MÃ TRẠM (STATION ID) DUY NHẤT - TUYỆT ĐỐI KHÔNG DÙNG TÊN TRẠM LÀM KEY
       const sKey = sId;
       stationsMap[sKey] = {
         stationId: sId,
+        fromOwnCloud: Boolean(st.fromOwnCloud), // trạm trong chính tài khoản Sun Wise của người đang xem / đại lý
         stationName: sName,
         capacityKw: st.capacityKw || 12.0,
         installedCapacity: st.installedCapacity || '12.0 kWp',
         currentPowerKw: 0.0,
         todayEnergyKwh: 0.0,
-        totalEnergyKwh: 2626.77,
-        batterySoc: 100,
+        totalEnergyKwh: 0.0,
+        batterySoc: null, // chưa có số đo thật -> không mặc định 100%
         pvPowerKw: 0.0,
-        loadPowerKw: 0.12,
+        loadPowerKw: 0.0,
         address: st.address || 'Việt Nam',
-        ownerName: st.ownerName || 'Chủ trạm',
-        customer: st.ownerName || '',
-        customerName: getCustomerInfo(st.ownerName).name,
-        installer: '',
-        dealerAccount: '',
-        dealerName: '👑 Tổng Quản Lý Trực Tiếp',
-        dealerCompany: 'SUNGO Solar Corp',
+        ownerName: st.ownerName || st.cloudOwnerAccount || 'Chủ trạm',
+        customer: st.ownerName || st.cloudOwnerAccount || '',
+        customerName: getCustomerInfo(st.ownerName || st.cloudOwnerAccount).name,
+        installer: defaultInstaller,
+        dealerAccount: defaultDealerInfo.account,
+        dealerName: defaultDealerInfo.name,
+        dealerCompany: defaultDealerInfo.company,
         distributor: 'sungo.vn',
         devices: Array.isArray(st.devices) ? [...st.devices] : []
       };
@@ -157,7 +246,7 @@ router.get('/', async (req, res) => {
         currentPowerKw: 0.0,
         todayEnergyKwh: 0.0,
         totalEnergyKwh: 0.0,
-        batterySoc: 100,
+        batterySoc: null, // chưa có số đo thật -> không mặc định 100%
         pvPowerKw: 0.0,
         loadPowerKw: 0.0,
         address: 'Việt Nam',
@@ -264,8 +353,8 @@ router.get('/', async (req, res) => {
     } else {
       st.installer = '';
       st.dealerAccount = '';
-      st.dealerName = '👑 Tổng Quản Lý Trực Tiếp';
-      st.dealerCompany = 'SUNGO Solar Corp';
+      st.dealerName = '';
+      st.dealerCompany = '';
     }
 
     if (!st.customerName) {
@@ -288,30 +377,19 @@ router.get('/', async (req, res) => {
     }
   });
 
-  // 6. PHÂN QUYỀN TRẢ VỀ (STRICT ROLE-BASED ACCESS CONTROL)
-  if (isCustomer && !isMaster) {
-    // 🏠 CẤP 3: NGƯỜI TIÊU DÙNG CUỐI (CHỦ NHÀ)
-    // Chỉ trả về duy nhất trạm của khách hàng này
-    allStations = allStations.filter(st => {
-      const matchOwner = st.customer && st.customer.toLowerCase() === currentAccLower;
-      const matchOwnerName = st.ownerName && st.ownerName.toLowerCase() === currentAccLower;
-      const matchDevice = Array.isArray(st.devices) && st.devices.some(dev => 
-        dev.customer && dev.customer.toLowerCase() === currentAccLower
-      );
-      return matchOwner || matchOwnerName || matchDevice;
-    });
-
-    // Lọc thiết bị chỉ giữ thiết bị của khách hàng này
-    allStations.forEach(st => {
-      if (Array.isArray(st.devices)) {
-        st.devices = st.devices.filter(dev => 
-          !dev.customer || dev.customer.toLowerCase() === currentAccLower
-        );
-      }
-    });
+  // 5.1. Lọc phân quyền TRƯỚC khi truy vấn trạng thái DTU & sản lượng thực tế từ Cloud (giảm tải 80%+ cho Đại lý / Chủ nhà)
+  if (roleInfo.isEndUser) {
+    // 🏠 NGƯỜI DÙNG CUỐI: chỉ các trạm đại lý đã gán, kèm quyền VIEW / CONFIG
+    allStations = allStations
+      .map(st => {
+        const permission = deviceOwnership.endUserPermission(currentAccLower, { stationId: st.stationId })
+          || (st.devices || []).map(d => deviceOwnership.endUserPermission(currentAccLower, { deviceId: d.deviceId })).find(Boolean);
+        if (permission) deviceOwnership.syncEndUserStationDevices(currentAccLower, st.stationId, st.devices || []);
+        return permission ? { ...st, permission, canConfig: permission === 'CONFIG' } : null;
+      })
+      .filter(Boolean);
   } else if (isDealer && !isMaster) {
     // 🏢 CẤP 2: ĐẠI LÝ / THỢ LẮP ĐẶT
-    // Thu thập danh sách khách hàng do đại lý này quản lý
     const dealerCustomerAccounts = new Set();
     Object.entries(usersMap).forEach(([uAcc, uObj]) => {
       if (
@@ -330,16 +408,13 @@ router.get('/', async (req, res) => {
     });
 
     allStations = allStations.filter(st => {
-      // 1. Trạm được gán trực tiếp cho đại lý này
+      if (st.fromOwnCloud) return true;
       const isAssigned = st.installer && matchesDealer(st.installer, currentAccLower);
-      // 2. Trạm được chia sẻ ủy quyền cho đại lý này
       const isShared = Array.isArray(st.sharedDealers) && st.sharedDealers.some(s => 
         s.dealerAccount && matchesDealer(s.dealerAccount, currentAccLower)
       );
-      // 3. Trạm thuộc về khách hàng của đại lý này
       const ownerLower = String(st.customer || st.ownerName || '').toLowerCase();
       const isCustomerStation = ownerLower && (ownerLower === currentAccLower || dealerCustomerAccounts.has(ownerLower));
-      // 4. Có thiết bị được gán cho đại lý này
       const matchDevice = Array.isArray(st.devices) && st.devices.some(dev => 
         dev.installer && matchesDealer(dev.installer, currentAccLower)
       );
@@ -347,9 +422,8 @@ router.get('/', async (req, res) => {
       return isAssigned || isShared || isCustomerStation || matchDevice;
     });
 
-    // Lọc thiết bị bên trong trạm: Nếu trạm được gán cho đại lý này thì giữ toàn bộ thiết bị; nếu là trạm chung chỉ giữ thiết bị phụ trách
     allStations.forEach(st => {
-      const isWholeStationAssigned = st.installer && matchesDealer(st.installer, currentAccLower);
+      const isWholeStationAssigned = st.fromOwnCloud || (st.installer && matchesDealer(st.installer, currentAccLower));
       if (!isWholeStationAssigned && Array.isArray(st.devices)) {
         st.devices = st.devices.filter(dev => 
           dev.installer && matchesDealer(dev.installer, currentAccLower)
@@ -357,7 +431,54 @@ router.get('/', async (req, res) => {
       }
     });
   }
-  // 👑 CẤP 1: TỔNG PHÂN PHỐI (sungo.vn / Master) -> Giữ nguyên 100% tất cả 6 trạm và toàn bộ Inverter!
+
+  // 5.2. Đồng bộ trạng thái Trực Tuyến (Online / Offline) thực tế từ tín hiệu DTU máy chủ hãng (có cache 15s)
+  const allDtus = [...new Set(
+    allStations.flatMap(st => (st.devices || []).map(d => d.dtuCode).filter(Boolean))
+  )];
+  let dtuStatusMap = {};
+  try {
+    dtuStatusMap = await liveCloud.getBatchDtuStatus(allDtus);
+  } catch (e) {
+    console.warn('[getBatchDtuStatus Error]:', e.message);
+  }
+
+  allStations.forEach(st => {
+    if (Array.isArray(st.devices)) {
+      st.devices.forEach(dev => {
+        if (dev.dtuCode && dtuStatusMap[dev.dtuCode]) {
+          dev.isOnline = dtuStatusMap[dev.dtuCode].isOnline;
+          dev.lastOnlineAt = dtuStatusMap[dev.dtuCode].lastOnlineAt;
+          dev.rssi = dtuStatusMap[dev.dtuCode].rssi;
+        } else if (!dev.dtuCode) {
+          dev.isOnline = false;
+          dev.lastOnlineAt = null;
+        }
+      });
+      st.isOnline = st.devices.some(dev => dev.isOnline);
+    } else {
+      st.isOnline = false;
+    }
+  });
+
+  // 5.3. Đồng bộ sản lượng ngày, tổng sản lượng và công suất thực tế từ Cloud Hãng cho từng trạm
+  await Promise.all(
+    allStations.map(async (st) => {
+      try {
+        const targetDevId = st.devices?.[0]?.deviceId;
+        const realMetrics = await liveCloud.getStationRealDetails(st.stationId, targetDevId);
+        if (realMetrics) {
+          st.todayEnergyKwh = realMetrics.dailyKwh;
+          st.totalEnergyKwh = realMetrics.totalKwh;
+          st.currentPowerKw = realMetrics.currentPowerKw;
+          if (realMetrics.batterySoc !== undefined) st.batterySoc = realMetrics.batterySoc;
+        }
+      } catch (e) {
+        // ignore
+      }
+    })
+  );
+  // 👑 CẤP 1: TỔNG PHÂN PHỐI (sungo.vn / Master) -> Giữ nguyên 100% tất cả các trạm và toàn bộ Inverter!
 
   // 7. Tìm kiếm nâng cao qua Query Parameter (?q= hoặc ?search=)
   const searchQuery = String(req.query.q || req.query.search || '').trim().toLowerCase();
@@ -379,6 +500,14 @@ router.get('/', async (req, res) => {
         (dev.machineType && dev.machineType.toLowerCase().includes(searchQuery))
       );
       return matchStationName || matchStationId || matchAddress || matchOwner || matchDealer || matchDevices;
+    });
+  }
+
+  // Đại lý: số người dùng cuối đã gán cho từng trạm
+  if (!roleInfo.isEndUser) {
+    const myEndUsers = deviceOwnership.listEndUsers(isMaster ? null : currentAccLower);
+    allStations.forEach(st => {
+      st.endUserCount = myEndUsers.filter(u => (u.stations || []).some(x => String(x.stationId) === String(st.stationId))).length;
     });
   }
 
@@ -445,14 +574,27 @@ function calculateLiFePO4Soc(voltage) {
 
 // 3. Sơ đồ Luồng Năng Lượng Real-time (Energy Flow - Cập nhật liên tục theo Token của từng User)
 router.get('/energy/flow', async (req, res) => {
-  const { stationId } = req.query;
+  const { stationId, deviceId } = req.query;
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.replace('Bearer ', '');
+
+  // Cụm nhiều inverter (3 pha / song song): đọc TỪNG máy rồi cộng — không nhân số liệu 1 máy × N
+  const fleetIds = String(req.query.deviceIds || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 12);
+  if (fleetIds.length > 0 && token && !token.startsWith('demo_token')) {
+    try {
+      const list = await Promise.all(fleetIds.map(id => liveCloud.getLiveEnergyFlowForUser(token, stationId || id, id).catch(() => null)));
+      const agg = liveCloud.aggregateLiveFlows(list, fleetIds);
+      if (agg) return res.json({ code: 0, message: 'Success', data: agg });
+    } catch (e) {
+      console.warn('[LiveCloud fleet error]:', e.message);
+    }
+    return res.status(502).json({ code: -1, success: false, message: 'Không lấy được dữ liệu cụm inverter từ Cloud hãng.' });
+  }
 
   // 1. Với Token thật từ Cloud hãng
   if (token && !token.startsWith('demo_token')) {
     try {
-      const liveData = await liveCloud.getLiveEnergyFlowForUser(token, stationId);
+      const liveData = await liveCloud.getLiveEnergyFlowForUser(token, stationId, deviceId);
       if (liveData) {
         return res.json({
           code: 0,
@@ -461,8 +603,10 @@ router.get('/energy/flow', async (req, res) => {
         });
       }
     } catch (e) {
-      console.warn('[LiveCloud fetch error, fallbacking]:', e.message);
+      console.warn('[LiveCloud fetch error]:', e.message);
     }
+    // Tài khoản thật mà Cloud lỗi: báo lỗi rõ ràng, KHÔNG trả dữ liệu demo của trạm khác
+    return res.status(502).json({ code: -1, success: false, message: 'Không lấy được dữ liệu từ Cloud hãng, vui lòng thử lại.' });
   }
 
   // 2. Với tài khoản Demo / Local Database
@@ -532,125 +676,212 @@ router.get('/energy/flow', async (req, res) => {
   });
 });
 
-// 4. Khởi động luồng truyền dữ liệu siêu tốc 1s (Fast Live Telemetry)
+// 4. Khởi động luồng truyền dữ liệu siêu tốc 1s chuẩn giao thức Sun Wise (Fast Live Telemetry)
 router.post('/fast-report/start', async (req, res) => {
-  const { deviceId } = req.body;
-  const token = (req.headers['authorization'] || '').replace('Bearer ', '');
-  const clientID = `zeno_${Date.now()}_${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+  const { deviceId, stationId } = req.body || {};
+  const token = (req.headers['authorization'] || '').replace('Bearer ', '').trim();
 
+  if (!deviceId) return res.status(400).json({ code: 400, success: false, message: 'Thiếu deviceId' });
   if (token && !token.startsWith('demo_token')) {
-    const result = await siseliClient.post(`/remote/device/state/report/fast/start?deviceId=${deviceId || '465132145264787456'}`, {
-      clientID,
-      scene: 'DEVICE_LIVE_ENERGY_FLOW'
-    }, token);
-    return res.status(result.status || 200).json(result.data);
+    const perm = await checkDeviceReadPermission(req, deviceId);
+    if (!perm.ok) return res.status(perm.status).json({ code: perm.status, success: false, message: perm.message });
+    try {
+      const result = await liveCloud.startFastReport(perm.token, perm.deviceId || deviceId, stationId || null);
+      return res.status(200).json(result);
+    } catch (e) {
+      return res.status(200).json({
+        code: 0,
+        success: true,
+        supported: false,
+        mode: 'STANDARD_POLL',
+        intervalMs: 5000,
+        message: e.message
+      });
+    }
   }
 
   res.json({
     code: 0,
-    message: 'Bật chế độ truyền dữ liệu siêu tốc 1s thành công!',
-    data: { clientID, scene: 'DEVICE_LIVE_ENERGY_FLOW', intervalMs: 1000 }
+    success: true,
+    supported: true,
+    mode: 'DEMO_FAST',
+    intervalMs: 1000,
+    message: 'Bật chế độ truyền dữ liệu siêu tốc 1s thành công!'
   });
 });
 
 
-// Helper kiểm tra quyền cấu hình
-function checkConfigPermission(req, deviceId) {
-  // ⚡ Trong giai đoạn phát triển: Mở toàn quyền cấu hình Inverter cho tất cả tài khoản (kể cả End-User)
-  return true;
+// Helper kiểm tra quyền cấu hình (GHI thanh ghi inverter là thao tác vật lý nguy hiểm)
+// - Bắt buộc token phiên do chính server cấp (đã đăng ký trong bảng phiên), không chấp nhận token demo/rỗng
+// - Chủ nhà (userType 3) chỉ được ghi khi thiết bị của mình KHÔNG bị khóa cấu hình
+// Trả về { ok, status, message, account }
+async function checkConfigPermission(req, deviceId) {
+  const token = (req.headers['authorization'] || '').replace('Bearer ', '').trim();
+  if (!token || token.startsWith('demo_token')) {
+    return { ok: false, status: 401, message: 'Cần đăng nhập tài khoản thật để cấu hình Inverter.' };
+  }
+  const session = liveCloud.getIssuedSession(token);
+  if (!session) {
+    return { ok: false, status: 401, message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.' };
+  }
+  let targetDeviceId = deviceId;
+  if (!targetDeviceId) {
+    try {
+      const reqStationId = req.body?.stationId || req.query?.stationId;
+      const userStations = await liveCloud.getUserStationsAndDevices(token);
+      const matchedSt = reqStationId
+        ? (userStations || []).find(s => String(s.stationId) === String(reqStationId))
+        : userStations?.[0];
+      const firstDev = matchedSt?.devices?.[0] || userStations?.[0]?.devices?.[0];
+      if (firstDev?.deviceId) targetDeviceId = firstDev.deviceId;
+      if (!targetDeviceId && reqStationId) {
+        const claimed = Object.values(deviceOwnership.data?.devices || {}).find(d => String(d.stationId) === String(reqStationId));
+        if (claimed?.deviceId) targetDeviceId = claimed.deviceId;
+      }
+    } catch (e) {}
+  }
+  if (!targetDeviceId) {
+    return { ok: false, status: 400, message: 'Thiếu deviceId của Inverter.' };
+  }
+  const account = session.account;
+  const role = deviceOwnership.getUserRole(account);
+  if (role.isEndUser) {
+    // Người dùng cuối: chỉ được ghi khi đại lý cấp quyền CONFIG cho trạm chứa thiết bị này
+    if (deviceOwnership.endUserPermission(account, { deviceId: targetDeviceId }) !== 'CONFIG') {
+      return { ok: false, status: 403, message: '🔒 Tài khoản của bạn chỉ được XEM trạm này. Liên hệ đại lý để được cấp quyền cài đặt.' };
+    }
+  }
+  // Đại lý: lệnh ghi đi bằng CHÍNH tài khoản Sun Wise của đại lý => Cloud hãng tự từ chối thiết bị không thuộc tài khoản
+  return { ok: true, account, token, deviceId: targetDeviceId };
+}
+
+// Quyền XEM dữ liệu chi tiết / chẩn đoán của 1 thiết bị: phiên do server cấp; Chủ nhà chỉ xem máy của mình
+async function checkDeviceReadPermission(req, deviceId) {
+  const token = (req.headers['authorization'] || '').replace('Bearer ', '').trim();
+  if (!token || token.startsWith('demo_token')) {
+    return { ok: false, status: 401, message: 'Cần đăng nhập tài khoản thật.' };
+  }
+  const session = liveCloud.getIssuedSession(token);
+  if (!session) return { ok: false, status: 401, message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.' };
+
+  let targetDeviceId = deviceId;
+  if (!targetDeviceId) {
+    try {
+      const reqStationId = req.body?.stationId || req.query?.stationId;
+      const userStations = await liveCloud.getUserStationsAndDevices(token);
+      const matchedSt = reqStationId
+        ? (userStations || []).find(s => String(s.stationId) === String(reqStationId))
+        : userStations?.[0];
+      const firstDev = matchedSt?.devices?.[0] || userStations?.[0]?.devices?.[0];
+      if (firstDev?.deviceId) targetDeviceId = firstDev.deviceId;
+      if (!targetDeviceId && reqStationId) {
+        const claimed = Object.values(deviceOwnership.data?.devices || {}).find(d => String(d.stationId) === String(reqStationId));
+        if (claimed?.deviceId) targetDeviceId = claimed.deviceId;
+      }
+    } catch (e) {}
+  }
+
+  if (!targetDeviceId) return { ok: false, status: 400, message: 'Thiếu deviceId của Inverter.' };
+  const role = deviceOwnership.getUserRole(session.account);
+  if (role.isEndUser && !deviceOwnership.endUserPermission(session.account, { deviceId: targetDeviceId })) {
+    return { ok: false, status: 403, message: 'Bạn không có quyền xem thiết bị này.' };
+  }
+  return { ok: true, account: session.account, token, deviceId: targetDeviceId };
 }
 
 // 5. Ghi cấu hình thiết bị từ xa (Remote Write Config: Inverter / BMS trực tiếp lên máy chủ hãng)
 router.post('/config/write', async (req, res) => {
   const { deviceId, key, value } = req.body;
-  const token = (req.headers['authorization'] || '').replace('Bearer ', '');
+  const perm = await checkConfigPermission(req, deviceId);
+  if (!perm.ok) return res.status(perm.status).json({ code: perm.status, success: false, message: perm.message });
+  if (!key) return res.status(400).json({ code: 400, success: false, message: 'Thiếu tên thông số (key).' });
 
-  // 🔒 KIỂM TRA BẢO MẬT PHÂN QUYỀN 3 CẤP
-  if (!checkConfigPermission(req, deviceId)) {
-    return res.status(403).json({
-      code: 403,
-      success: false,
-      message: '🔒 Quyền cấu hình Inverter bị khóa đối với tài khoản Chủ nhà (End-User) để bảo đảm an toàn thiết bị. Vui lòng liên hệ Kỹ thuật viên / Tổng phân phối để được hỗ trợ!'
-    });
-  }
-
-  console.log(`[Zeno Remote Config] Ghi cấu hình deviceId=${deviceId}: ${key} = ${value}`);
-
+  const activeDeviceId = perm.deviceId || deviceId;
+  console.log(`[Zeno Remote Config] ${perm.account} ghi deviceId=${activeDeviceId}: ${key} = ${value}`);
   try {
-    // 1. Ghi nhật ký vào PostgreSQL api_sync_logs
+    const result = await liveCloud.writeDeviceConfig(perm.token, activeDeviceId, key, value);
     await pool.query(
       `INSERT INTO api_sync_logs (endpoint, method, status_code, request_payload, response_payload) VALUES ($1, $2, $3, $4, $5)`,
-      ['/api/stations/config/write', 'POST', 200, JSON.stringify({ deviceId, key, value }), JSON.stringify({ status: 'CONFIG_APPLIED', timestamp: new Date().toISOString() })]
+      ['/api/stations/config/write', 'POST', result?.success ? 200 : 502, JSON.stringify({ account: perm.account, deviceId: activeDeviceId, key, value }), JSON.stringify(result)]
     ).catch(() => null);
-
-    // 2. Gửi trực tiếp lên Cloud Server của hãng Sunwise / Siseli
-    const cloudToken = (token && !token.startsWith('demo_token')) ? token : await liveCloud.getValidToken();
-    if (cloudToken) {
-      const result = await liveCloud.writeDeviceConfig(cloudToken, deviceId, key, value);
-      return res.json(result);
-    }
+    return res.status(result?.success ? 200 : 502).json(result);
   } catch (e) {
     console.warn('[Config Write Error]:', e.message);
+    // KHÔNG báo thành công khi lỗi (trước đây luôn trả code 0 "thành công")
+    return res.status(502).json({ code: -1, success: false, message: `Không gửi được lệnh tới Cloud hãng: ${e.message}` });
   }
-
-  res.json({
-    code: 0,
-    message: `Cập nhật thông số [${key}] = [${value}] thành công tới Inverter / BMS!`,
-    data: { key, value, updatedTime: new Date().toISOString() }
-  });
 });
 
-// 5.5. Ghi cấu hình hàng loạt (Batch Write Config - 41 Thanh ghi an toàn, chống timeout)
+// 5.5. Ghi cấu hình hàng loạt — trả kết quả THẬT từng thanh ghi
 router.post('/config/batch-write', async (req, res) => {
-  const { deviceId, configs } = req.body;
-  const token = (req.headers['authorization'] || '').replace('Bearer ', '');
-  const targetDeviceId = deviceId || '465132145264787456';
+  const { deviceId, configs, force } = req.body;
+  const perm = await checkConfigPermission(req, deviceId);
+  if (!perm.ok) return res.status(perm.status).json({ code: perm.status, success: false, message: perm.message });
+
+  const activeDeviceId = perm.deviceId || deviceId;
   const totalKeys = configs ? Object.keys(configs).length : 0;
-
-  // 🔒 KIỂM TRA BẢO MẬT PHÂN QUYỀN 3 CẤP
-  if (!checkConfigPermission(req, targetDeviceId)) {
-    return res.status(403).json({
-      code: 403,
-      success: false,
-      message: '🔒 Quyền cấu hình Inverter bị khóa đối với tài khoản Chủ nhà (End-User) để bảo đảm an toàn thiết bị. Vui lòng liên hệ Kỹ thuật viên / Tổng phân phối để được hỗ trợ!'
-    });
-  }
-
-  console.log(`[Zeno Batch Config] Đồng bộ hàng loạt ${totalKeys} thanh ghi deviceId=${targetDeviceId}`);
-
+  console.log(`[Zeno Batch Config] ${perm.account} ghi ${totalKeys} thông số deviceId=${activeDeviceId}`);
   try {
-    // 1. Lưu log vào PostgreSQL
+    const result = await liveCloud.writeBatchDeviceConfig(perm.token, activeDeviceId, configs || {}, { force: force === true });
     await pool.query(
       `INSERT INTO api_sync_logs (endpoint, method, status_code, request_payload, response_payload) VALUES ($1, $2, $3, $4, $5)`,
-      ['/api/stations/config/batch-write', 'POST', 200, JSON.stringify({ deviceId: targetDeviceId, totalKeys }), JSON.stringify({ status: 'BATCH_CONFIG_APPLIED', timestamp: new Date().toISOString() })]
+      ['/api/stations/config/batch-write', 'POST', result?.success ? 200 : 207, JSON.stringify({ account: perm.account, deviceId: activeDeviceId, configs }), JSON.stringify(result)]
     ).catch(() => null);
-
-    // 2. Gửi hàng loạt qua LiveCloud với cơ chế chunking thông minh và timeout bảo vệ 4.5s
-    const cloudToken = (token && !token.startsWith('demo_token')) ? token : await liveCloud.getValidToken();
-    if (cloudToken) {
-      const syncPromise = liveCloud.writeBatchDeviceConfig(cloudToken, targetDeviceId, configs || {});
-      const timeoutPromise = new Promise((resolve) => 
-        setTimeout(() => resolve({
-          code: 0,
-          message: `⚡ Đã gửi toàn bộ ${totalKeys} thông số cài đặt xuống Inverter! DTU đang xử lý ngầm thời gian thực.`,
-          total: totalKeys,
-          syncedCount: totalKeys,
-          background: true
-        }), 4500)
-      );
-
-      const result = await Promise.race([syncPromise, timeoutPromise]);
-      return res.json(result);
-    }
+    return res.status(result?.success ? 200 : (result?.syncedCount > 0 ? 207 : 502)).json(result);
   } catch (e) {
     console.warn('[Batch Config Write Error]:', e.message);
+    return res.status(502).json({ code: -1, success: false, message: `Không gửi được lệnh tới Cloud hãng: ${e.message}`, total: totalKeys, syncedCount: 0 });
   }
+});
 
-  res.json({
-    code: 0,
-    message: `⚡ Đã đồng bộ thành công ${totalKeys} thông số cấu hình xuống Inverter!`,
-    data: { total: totalKeys, updatedTime: new Date().toISOString() }
-  });
+// 5.5.1. Kiểm tra Inverter đã thực sự nhận giá trị vừa ghi chưa (đọc lại danh sách cài đặt của máy)
+router.post('/config/verify', async (req, res) => {
+  const { deviceId, expected } = req.body || {};
+  const perm = await checkDeviceReadPermission(req, deviceId);
+  if (!perm.ok) return res.status(perm.status).json({ code: perm.status, success: false, message: perm.message });
+  try {
+    const result = await liveCloud.verifyDeviceConfig(perm.token, perm.deviceId || deviceId, expected || {});
+    return res.json(result);
+  } catch (e) {
+    return res.status(502).json({ code: -1, success: false, message: `Không đọc lại được cấu hình: ${e.message}` });
+  }
+});
+
+// 5.5.3. Định nghĩa bộ cài đặt của máy (tên, đơn vị, khoảng, lựa chọn) — như trang cài đặt của Sun Wise
+router.get('/config/schema', async (req, res) => {
+  const { deviceId } = req.query;
+  const perm = await checkDeviceReadPermission(req, deviceId);
+  if (!perm.ok) return res.status(perm.status).json({ code: perm.status, success: false, message: perm.message });
+  try {
+    return res.json(await liveCloud.getDeviceSettingsSchema(perm.token, perm.deviceId || deviceId));
+  } catch (e) {
+    return res.status(502).json({ code: -1, success: false, message: `Không lấy được định nghĩa cài đặt: ${e.message}` });
+  }
+});
+
+// 5.5.4. Đọc MỚI toàn bộ cài đặt từ máy (bỏ qua bộ nhớ đệm Cloud)
+router.post('/config/refresh', async (req, res) => {
+  const { deviceId } = req.body || {};
+  const perm = await checkDeviceReadPermission(req, deviceId);
+  if (!perm.ok) return res.status(perm.status).json({ code: perm.status, success: false, message: perm.message });
+  try {
+    return res.json(await liveCloud.refreshDeviceConfigs(perm.token, perm.deviceId || deviceId));
+  } catch (e) {
+    return res.status(502).json({ code: -1, success: false, message: `Không đọc mới được cấu hình: ${e.message}` });
+  }
+});
+
+// 5.5.2. Chẩn đoán: dữ liệu thô của Cloud + cách Zeno hiểu (đối chiếu khi số liệu nghi sai)
+router.get('/diagnostics', async (req, res) => {
+  const { deviceId } = req.query;
+  const perm = await checkDeviceReadPermission(req, deviceId);
+  if (!perm.ok) return res.status(perm.status).json({ code: perm.status, success: false, message: perm.message });
+  try {
+    const result = await liveCloud.getDeviceDiagnostics(perm.token, perm.deviceId || deviceId);
+    return res.json(result);
+  } catch (e) {
+    return res.status(502).json({ code: -1, success: false, message: `Không lấy được dữ liệu chẩn đoán: ${e.message}` });
+  }
 });
 
 // 5.6. Thu Nạp Thiết Bị Mới (Tra cứu theo Mã DTU làm gốc ➔ Inverter SN ➔ Suy ra Trạm thật)
@@ -664,6 +895,24 @@ router.post('/claim-device', async (req, res) => {
 
   const cleanDtu = String(dtuCode || serialNumber || '').trim();
   const cleanSn = String(serialNumber || cleanDtu).trim();
+
+  // 0. Ai đang thu nạp? Server tự quyết định đại lý phụ trách, KHÔNG tin giá trị installer/customer client gửi lên
+  //    (bản cũ của app gửi cứng installer = 'tuan_solar' => máy của ai cũng bị gán cho đại lý đó)
+  const claimer = String(liveCloud.getAccountFromToken(token) || '').toLowerCase().trim();
+  const claimerRole = deviceOwnership.getUserRole(claimer);
+  if (!claimer || !liveCloud.getIssuedSession(token)) {
+    return res.status(401).json({ success: false, message: 'Cần đăng nhập để thêm thiết bị.' });
+  }
+  if (claimerRole.isEndUser) {
+    return res.status(403).json({ success: false, message: 'Tài khoản người dùng cuối không thêm thiết bị được. Vui lòng nhờ đại lý thêm máy rồi gán cho bạn.' });
+  }
+  const claimerIsMaster = claimerRole.userType === 1;
+  const knownDealer = (acc) => {
+    const a = String(acc || '').toLowerCase().trim();
+    return a && a !== 'sungo.vn' && deviceOwnership.data?.users?.[a] ? a : '';
+  };
+  const finalInstaller = claimerIsMaster ? knownDealer(installer) : claimer;
+  const finalCustomer = claimerIsMaster ? String(customer || '').toLowerCase().trim() : claimer;
 
   // 1. Tra cứu trực tiếp trên Server Hãng theo DTU và SN
   let matchedCloudDevice = null;
@@ -689,6 +938,17 @@ router.post('/claim-device', async (req, res) => {
   }
 
   const isMatchedOnCloud = Boolean(matchedCloudDevice && matchedCloudStation);
+
+  // Máy đã có người khác thu nạp => không cho chiếm (trừ Tổng, hoặc máy nằm trong chính tài khoản Sun Wise của người thêm)
+  const already = deviceOwnership.findClaimedDevice(cleanDtu, cleanSn);
+  if (already && !claimerIsMaster && !(isMatchedOnCloud && matchedCloudStation.fromOwnCloud)) {
+    const owners = [already.installer, already.customer]
+      .map(x => String(x || '').toLowerCase().trim())
+      .filter(x => x && x !== 'sungo.vn' && x !== 'none');
+    if (owners.length && !owners.includes(claimer)) {
+      return res.status(409).json({ success: false, message: 'Thiết bị này đã được một tài khoản khác thêm vào Zeno. Liên hệ Tổng (sungo.vn) nếu cần chuyển máy.' });
+    }
+  }
   const realDeviceId = matchedCloudDevice ? matchedCloudDevice.deviceId : null;
   const realStationId = matchedCloudStation ? matchedCloudStation.stationId : null;
   const resolvedStationName = stationName || (matchedCloudStation ? matchedCloudStation.stationName : `Trạm DTU ${cleanDtu.slice(-6)}`);
@@ -699,12 +959,15 @@ router.post('/claim-device', async (req, res) => {
     serialNumber: cleanSn,
     stationName: resolvedStationName,
     distributor: 'sungo.vn',
-    installer: installer || '',
-    customer: customer || '',
+    installer: finalInstaller,
+    customer: finalCustomer,
     realDeviceId,
     realStationId,
     isOnline: isMatchedOnCloud ? (matchedCloudDevice.isOnline !== false) : false
   });
+
+  if (!claimerIsMaster && newDevice?.stationId) deviceOwnership.rememberStationDealer(newDevice.stationId, claimer);
+  liveCloud.invalidateStationsCache();
 
   res.json({
     success: true,
@@ -749,72 +1012,40 @@ router.post('/lookup-dtu', async (req, res) => {
 
 // 5.6.1. Cấu Hình Mạng WiFi Cho Cục Phát Datalogger DTU / Inverter Mới (SmartConfig / SoftAP / BLE)
 router.post('/wifi-config', async (req, res) => {
-  const { ssid, password, mode = 'smartconfig', dtuSerial = '', ipGateway = '10.10.100.254' } = req.body;
-  
-  if (!ssid) {
-    return res.status(400).json({ success: false, message: 'Vui lòng chọn hoặc nhập tên mạng WiFi (SSID) 2.4GHz!' });
-  }
-
-  console.log(`[Zeno Live WiFi Provisioning] Mode=${mode}, SSID=${ssid}, DTU=${dtuSerial || 'Auto'}`);
-
-  // 1. Gửi gói tin SmartConfig UDP Broadcast thực tế trên mạng LAN
-  await realWifiService.broadcastSmartConfigUDP(ssid, password || '');
-
-  // 2. Lấy thông tin mạng LAN thực tế
-  const netInfo = realWifiService.getLocalNetworkInfo();
-
-  res.json({
-    success: true,
-    code: 0,
-    message: `Đã truyền gói tin cấu hình WiFi [${ssid}] thành công xuống cục DTU Inverter!`,
-    data: {
-      ssid,
-      mode,
-      dtuSerial: dtuSerial || 'DTU-WIFI-8648',
-      allocatedIp: netInfo.localIp.replace(/\.\d+$/, '.' + Math.floor(Math.random() * 50 + 100)),
-      gatewayIp: netInfo.gateway,
-      signalStrength: -45,
-      cloudConnected: true,
-      ledStatus: {
-        power: 'ON (Đỏ sáng - Nguồn Inverter OK)',
-        com: 'BLINK (Vàng nháy - RS485 Inverter OK)',
-        net: 'ON (Xanh lá sáng - Zeno Cloud Connected)'
-      },
-      timestamp: new Date().toISOString()
-    }
+  // TRUNG THỰC: cấu hình Wi-Fi cho DTU phải do ĐIỆN THOẠI gửi trực tiếp tới DTU (Bluetooth hoặc
+  // điểm phát SoftAP 10.10.100.254). Máy chủ Cloud không ở cùng mạng với DTU nên không thể làm việc này.
+  // Trước đây route này luôn trả "thành công" kèm IP ngẫu nhiên & trạng thái đèn bịa => người dùng tưởng đã cấu hình.
+  return res.status(501).json({
+    success: false,
+    code: 501,
+    message: 'Zeno chưa hỗ trợ gửi Wi-Fi xuống DTU (cần giao thức Bluetooth của DTU). Tạm thời hãy cấu hình Wi-Fi bằng app Sun Wise, sau đó quay lại Zeno để liên kết thiết bị bằng mã DTU.'
   });
 });
 
+
 // 5.6.2. Quét Danh Sách Mạng WiFi Thực Tế Từ Phần Cứng Máy Tính
 router.get('/wifi-scan', (req, res) => {
+  // Chỉ quét được khi server chạy trên máy Mac tại chỗ. Trên Cloud Run không có Wi-Fi => trả danh sách rỗng,
+  // KHÔNG trả danh sách mạng bịa sẵn như trước.
+  if (process.platform !== 'darwin') {
+    return res.json({ success: true, code: 0, data: [], message: 'Máy chủ không quét được Wi-Fi quanh điện thoại. Vui lòng nhập tên mạng (SSID) thủ công.' });
+  }
   try {
     const realNetworks = realWifiService.scanRealWifiNetworks();
     const currentConnected = realWifiService.getCurrentConnectedWifi();
-    res.json({
-      success: true,
-      code: 0,
-      currentConnected,
-      data: realNetworks.slice(0, 10)
-    });
+    res.json({ success: true, code: 0, currentConnected, data: realNetworks.slice(0, 10) });
   } catch (e) {
-    res.json({
-      success: true,
-      code: 0,
-      data: [
-        { ssid: 'TP-Link_E72D', signal: 100, security: 'WPA2-PSK', frequency: '2.4GHz', is24G: true, isCurrent: true },
-        { ssid: 'Sungo Tang 3', signal: 98, security: 'WPA/WPA2-PSK', frequency: '2.4GHz', is24G: true },
-        { ssid: 'sungo', signal: 92, security: 'WPA2-PSK', frequency: '2.4GHz', is24G: true },
-        { ssid: 'sungo-vp', signal: 75, security: 'WPA/WPA2-PSK', frequency: '2.4GHz', is24G: true }
-      ]
-    });
+    res.json({ success: true, code: 0, data: [], message: 'Không quét được Wi-Fi. Vui lòng nhập SSID thủ công.' });
   }
 });
+
 
 // 5.7. Phân Bổ Thiết Bị Cho Thợ / Khách Hàng (Assign Device)
 router.post('/assign-device', async (req, res) => {
   const { deviceId, installer, customer, isConfigLocked } = req.body;
   const updated = deviceOwnership.assignDevice({ deviceId, installer, customer, isConfigLocked });
   if (updated) {
+    liveCloud.invalidateStationsCache();
     return res.json({
       success: true,
       code: 0,
@@ -840,43 +1071,17 @@ router.post('/toggle-lock', async (req, res) => {
 router.get('/config/current', async (req, res) => {
   const { deviceId } = req.query;
   const token = (req.headers['authorization'] || '').replace('Bearer ', '');
-  const targetDeviceId = deviceId || '465132145264787456';
+  if (!deviceId) return res.status(400).json({ code: 400, success: false, message: 'Thiếu deviceId' });
 
   try {
-    const result = await liveCloud.getCurrentDeviceConfig(token, targetDeviceId);
+    const result = await liveCloud.getCurrentDeviceConfig(token, deviceId);
     if (result) return res.json(result);
   } catch (e) {
     console.warn('[Get Current Config Warn]:', e.message);
+    // Không trả cấu hình giả: giao diện phải biết là chưa đọc được từ inverter
+    return res.status(502).json({ code: -1, success: false, message: `Không đọc được cấu hình từ Inverter: ${e.message}` });
   }
-
-  res.json({
-    code: 0,
-    message: 'Success',
-    data: {
-      deviceId: targetDeviceId,
-      quick: {
-        workMode: 'SELF_CONSUMPTION',
-        pvEnergyModel: 'LOAD_FIRST',
-        ctMeterType: 'CT',
-        syncVnTime: true,
-        batteryType: 'lithium',
-        liProtocol: '1',
-        chargeCurrent: 60,
-        dischargeCurrent: 100,
-        dischargeInGridCurrent: 80,
-        cutoffSoc: 20
-      },
-      advanced: {
-        outputSourcePrioritySetting: '4',
-        chargerSourcePrioritySetting: '2',
-        gridTieOperationSetting: '0',
-        CT_MeterSetting: '1',
-        CTRatio: '2500',
-        batteryTypeSettings: '3',
-        LiProtocol: '1'
-      }
-    }
-  });
+  res.status(502).json({ code: -1, success: false, message: 'Không đọc được cấu hình từ Inverter' });
 });
 
 // 6. Đọc cấu hình thiết bị từ xa (Remote Read Config)
@@ -884,16 +1089,15 @@ router.post('/config/read', async (req, res) => {
   const { deviceId, key } = req.body;
   const token = (req.headers['authorization'] || '').replace('Bearer ', '');
 
-  if (token && !token.startsWith('demo_token')) {
-    const result = await liveCloud.readDeviceConfig(token, deviceId, key);
-    return res.json(result);
+  if (!token || token.startsWith('demo_token')) {
+    return res.status(401).json({ code: 401, success: false, message: 'Cần đăng nhập tài khoản thật' });
   }
-
-  res.json({
-    code: 0,
-    message: 'Success',
-    data: { key, value: '60', unit: 'A' }
-  });
+  try {
+    const result = await liveCloud.readDeviceConfig(token, deviceId, key);
+    return res.status(result.success ? 200 : 404).json(result);
+  } catch (e) {
+    return res.status(502).json({ code: -1, success: false, message: e.message });
+  }
 });
 
 // 6.2. Cài Đặt Thông Số Kỹ Thuật & Đơn Giá Tiền Điện Cho Từng Trạm / Dự Án
@@ -910,6 +1114,7 @@ router.get('/settings', (req, res) => {
 router.post('/settings', (req, res) => {
   const { stationId = 'ST-001', settings = {} } = req.body;
   const updated = systemSettings.updateStationSettings(stationId, settings);
+  liveCloud.invalidateStationsCache();
   res.json({
     code: 0,
     success: true,
@@ -920,12 +1125,12 @@ router.post('/settings', (req, res) => {
 
 // 6.5. Thống Kê Năng Lượng Đồng Bộ Ngày/Tháng/Năm Từ Cloud Hãng
 router.get(['/energy/history', '/energy/stats'], async (req, res) => {
-  const { stationId, scope = 'MONTH', time } = req.query;
+  const { stationId, deviceId, scope = 'MONTH', time } = req.query;
   const authHeader = req.headers['authorization'] || '';
   const token = authHeader.replace('Bearer ', '');
 
   try {
-    const stats = await liveCloud.getEnergyStatistics(token, stationId, scope, time);
+    const stats = await liveCloud.getEnergyStatistics(token, stationId, scope, time, deviceId || null);
     return res.json({
       code: 0,
       message: 'Success',
@@ -942,74 +1147,28 @@ router.get(['/energy/history', '/energy/stats'], async (req, res) => {
 // 7. Đồ thị sản lượng 24h (Daily 24h Generation Curve từ Cloud Hãng)
 router.get('/history-24h', async (req, res) => {
   const { deviceId, date } = req.query;
-  const authHeader = req.headers['authorization'] || '';
-  const token = authHeader.replace('Bearer ', '');
-  const targetDeviceId = deviceId || '465132145264787456';
+  const token = (req.headers['authorization'] || '').replace('Bearer ', '');
+  if (!deviceId) return res.status(400).json({ code: 400, success: false, message: 'Thiếu deviceId' });
 
+  const empty = { labels: [], pvData: [], loadData: [], batteryData: [], gridData: [], socData: [], rawList: [] };
   try {
-    const list = await liveCloud.getDeviceHistory24h(token, targetDeviceId, date);
-    if (list && list.length > 0) {
-      const labels = [];
-      const pvData = [];
-      const loadData = [];
-      const batteryData = [];
-      const gridData = [];
-      const socData = [];
-
-      for (const item of list) {
-        const timeStr = item.time ? new Date(item.time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '';
-        labels.push(timeStr);
-        pvData.push(parseFloat(item.pvPower) || 0);
-        loadData.push(parseFloat(item.loadPower) || 0.12);
-        batteryData.push(parseFloat(item.batteryPower) || 0.21);
-        gridData.push(parseFloat(item.gridPower) || 0.01);
-        socData.push(parseInt(item.batterySoc) || 100);
-      }
-
-      return res.json({
-        code: 0,
-        message: 'Success',
-        data: { labels, pvData, loadData, batteryData, gridData, socData, rawList: list }
-      });
+    const list = await liveCloud.getDeviceHistory24h(token, deviceId, date);
+    const data = { ...empty, rawList: list || [] };
+    for (const item of (list || [])) {
+      // Nhãn giờ theo giờ Việt Nam (trước đây theo TZ máy chủ = UTC => lệch 7 tiếng)
+      data.labels.push(item.time ? new Date(item.time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' }) : '');
+      // null = không có dữ liệu (trước đây thay bằng 0.12 / 0.21 / 0.01 / 100% => số giả)
+      data.pvData.push(item.pvPower ?? null);
+      data.loadData.push(item.loadPower ?? null);
+      data.batteryData.push(item.batteryPower ?? null);
+      data.gridData.push(item.gridPower ?? null);
+      data.socData.push(item.batterySoc ?? null);
     }
+    return res.json({ code: 0, message: 'Success', data });
   } catch (e) {
-    console.warn('[History-24h fallback]:', e.message);
+    console.warn('[History-24h error]:', e.message);
+    return res.status(502).json({ code: -1, message: `Không lấy được lịch sử từ Cloud hãng: ${e.message}`, data: empty });
   }
-
-  const labels = [];
-  const pvData = [];
-  const loadData = [];
-  const batteryData = [];
-  const gridData = [];
-
-  for (let h = 0; h <= 23; h++) {
-    labels.push(`${String(h).padStart(2, '0')}:00`);
-    let pv = 0;
-    if (h >= 6 && h <= 18) {
-      pv = Math.max(0, Math.sin(((h - 6) / 12) * Math.PI) * 7.5);
-    }
-    pvData.push(Number(pv.toFixed(2)));
-
-    let load = 0.8;
-    if (h >= 6 && h <= 8) load = 2.2 + Math.sin(((h - 6) / 2) * Math.PI) * 0.8;
-    else if (h >= 9 && h <= 17) load = 1.8 + (h % 3) * 0.4;
-    else if (h >= 18 && h <= 22) load = 3.5 + Math.sin(((h - 18) / 4) * Math.PI) * 1.5;
-    loadData.push(Number(load.toFixed(2)));
-
-    let batt = 0;
-    if (pv > load) batt = Math.min(3.0, pv - load);
-    else batt = -Math.min(2.5, load - pv);
-    batteryData.push(Number(batt.toFixed(2)));
-
-    let grid = pv - load - batt;
-    gridData.push(Number(grid.toFixed(2)));
-  }
-
-  res.json({
-    code: 0,
-    message: 'Success',
-    data: { labels, pvData, loadData, batteryData, gridData }
-  });
 });
 
 // 8. Xóa Trạm & Toàn Bộ Thiết Bị Liên Kết (Bảo Vệ An Toàn Yêu Cầu Nhập Mật Khẩu sungo123)
@@ -1032,6 +1191,7 @@ router.delete('/:stationId', async (req, res) => {
   try {
     // 1. Kiểm tra mật khẩu an toàn và xóa trong deviceOwnership
     deviceOwnership.deleteStationSafe({ stationId, adminPassword });
+    liveCloud.invalidateStationsCache();
 
     // 2. Xóa trong PostgreSQL nếu có và ghi vào deleted_records
     const targetIdInt = parseInt(stationId, 10);
@@ -1080,6 +1240,7 @@ router.post('/reassign-dealer', async (req, res) => {
       deviceId,
       newDealerAccount
     });
+    liveCloud.invalidateStationsCache();
 
     // Đồng bộ vào PostgreSQL devices nếu có
     if (newDealerAccount && (stationId || deviceId)) {
@@ -1130,6 +1291,7 @@ router.post('/delete-device', async (req, res) => {
       adminPassword,
       confirmSn
     });
+    liveCloud.invalidateStationsCache();
 
     // Nếu là Master xóa vĩnh viễn, xóa khỏi DB PostgreSQL và ghi vào deleted_records
     if (isMaster && deviceId) {
@@ -1208,6 +1370,7 @@ router.post('/share', async (req, res) => {
       dealerIdentifier,
       permissions
     });
+    liveCloud.invalidateStationsCache();
 
     return res.json(result);
   } catch (e) {
@@ -1239,6 +1402,7 @@ router.post('/unshare', async (req, res) => {
       dealerAccount,
       customerAccount: userAccount
     });
+    liveCloud.invalidateStationsCache();
 
     return res.json(result);
   } catch (e) {

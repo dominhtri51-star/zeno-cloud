@@ -28,11 +28,11 @@
   --sar: env(safe-area-inset-right, 0px);
 }
 
-.safe-area-top {
-  padding-top: max(env(safe-area-inset-top, 0px), 0px);
+.safe-area-top, .safe-top-pt {
+  padding-top: env(safe-area-inset-top, 0px);
 }
 
-.safe-area-bottom {
+.safe-area-bottom, .safe-bottom-pb {
   padding-bottom: max(env(safe-area-inset-bottom, 0px), 0.5rem);
 }
 

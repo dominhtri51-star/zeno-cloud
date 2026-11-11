@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 import { useTheme } from '../contexts/ThemeContext';
+import DeviceExtraSettings from './DeviceExtraSettings';
 
 export default function RemoteConfigModal({ station, isOpen, onClose }) {
   const { isDark } = useTheme();
@@ -114,6 +115,10 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
       else if (val === '0') setBatteryType('agm');
       else if (val === '1') setBatteryType('fld');
       else if (val === '3') setBatteryType('lithium');
+    } else if ((key === 'outputSourcePrioritySetting') && workModeOptions.length) {
+      setWorkMode(`RAW:${val}`);
+    } else if ((key === 'chargerSourcePrioritySetting') && pvModelOptions.length) {
+      setPvEnergyModel(`RAW:${val}`);
     } else if (key === 'outputSourcePrioritySetting' || key === 'outputSourcePriority') {
       let mappedWorkMode = 'SELF_CONSUMPTION';
       if (val === '4' || val === 'self' || val === 'SELF') mappedWorkMode = 'SELF_CONSUMPTION';
@@ -121,11 +126,6 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
       else if (val === '2' || val === 'utility_first') mappedWorkMode = 'BACKUP_UPS';
       else if (val === '3' || val === 'sub' || val === 'SUB') mappedWorkMode = 'FEED_IN_GRID';
       setWorkMode(mappedWorkMode);
-      setAdvConfig(prev => ({
-        ...prev,
-        outputSourcePrioritySetting: val,
-        outputSourcePriority: val
-      }));
     } else if (key === 'chargerSourcePrioritySetting') {
       if (val === '2') setPvEnergyModel('LOAD_FIRST');
       else if (val === '1') setPvEnergyModel('BATTERY_FIRST');
@@ -170,20 +170,24 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
 
   const handleWorkModeChange = (val) => {
     setWorkMode(val);
+    if (String(val).startsWith('RAW:')) {
+      setAdvConfig(prev => ({ ...prev, outputSourcePrioritySetting: String(val).slice(4) }));
+      return;
+    }
     let numVal = '4';
     if (val === 'BATTERY_FIRST' || val === '1') numVal = '1';
     else if (val === 'BACKUP_UPS' || val === '2') numVal = '2';
     else if (val === 'FEED_IN_GRID' || val === '3') numVal = '3';
     else if (val === 'SELF_CONSUMPTION' || val === '4' || val === 'self') numVal = '4';
-    setAdvConfig(prev => ({
-      ...prev,
-      outputSourcePrioritySetting: numVal,
-      outputSourcePriority: numVal
-    }));
+    setAdvConfig(prev => ({ ...prev, outputSourcePrioritySetting: numVal }));
   };
 
   const handlePvModelChange = (val) => {
     setPvEnergyModel(val);
+    if (String(val).startsWith('RAW:')) {
+      setAdvConfig(prev => ({ ...prev, chargerSourcePrioritySetting: String(val).slice(4) }));
+      return;
+    }
     let numVal = '2';
     if (val === 'BATTERY_FIRST') numVal = '1';
     else if (val === 'GRID_FIRST') numVal = '3';
@@ -202,7 +206,7 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
 
   const handleChargeCurrentChange = (val) => {
     setChargeCurrent(val);
-    setAdvConfig(prev => ({ ...prev, maxTotalChargeCurrentSetting: String(val), maxUtilityChargeCurrentSetting: String(val) }));
+    setAdvConfig(prev => ({ ...prev, maxTotalChargeCurrentSetting: String(val) })); // không đụng dòng sạc từ lưới
   };
 
   const handleDischargeCurrentChange = (val) => {
@@ -224,6 +228,27 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
   const [loading, setLoading] = useState(false);
   const [loadingCurrent, setLoadingCurrent] = useState(false);
   const [loadedFromCloud, setLoadedFromCloud] = useState(false);
+  // Thông tin THẬT từ danh sách cài đặt của máy (giống app Sun Wise)
+  const [cfgMeta, setCfgMeta] = useState({});          // key -> {supported, writeKey, options, min, max, valueDisplay, unit}
+  const [cfgSources, setCfgSources] = useState({});    // key -> DEVICE | DEVICE_STATE | LAST_WRITE | DEFAULT
+  const [configListInfo, setConfigListInfo] = useState(null); // {available, count, error}
+  const [otherConfigs, setOtherConfigs] = useState([]); // cài đặt máy có nhưng form cố định chưa có ô riêng
+  const [extraEdits, setExtraEdits] = useState({});     // các thay đổi người dùng làm trên "Cài đặt khác của máy"
+  const [liveFields, setLiveFields] = useState([]);     // toàn bộ khóa viễn trắc máy đang gửi
+  const handleExtraEdit = (key, value, original) => {
+    setExtraEdits(prev => {
+      const next = { ...prev };
+      if (String(value) === String(original ?? '')) delete next[key]; else next[key] = String(value);
+      return next;
+    });
+  };
+  const [workModeOptions, setWorkModeOptions] = useState([]);
+  const [pvModelOptions, setPvModelOptions] = useState([]);
+  const [verifyInfo, setVerifyInfo] = useState(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [diagData, setDiagData] = useState(null);   // kết quả chẩn đoán hiển thị NGAY trong app
+  const [diagError, setDiagError] = useState('');
+  const [diagCopied, setDiagCopied] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [presetAppliedToast, setPresetAppliedToast] = useState(false);
@@ -253,7 +278,12 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
   const loadCurrentConfig = async () => {
     setLoadingCurrent(true);
     try {
-      const deviceId = station?.devices?.[0]?.deviceId || '465132145264787456';
+      const deviceId = station?.devices?.[0]?.deviceId;
+      if (!deviceId) {
+        setErrorMsg('Trạm chưa có Inverter liên kết — không thể đọc cấu hình.');
+        return;
+      }
+      setErrorMsg('');
       const res = await api.get(`/stations/config/current?deviceId=${deviceId}`);
       // Hỗ trợ cả trường hợp response đã được unwrap bởi axios interceptor lẫn raw response
       const payload = res?.quick ? res : (res?.data?.quick ? res.data : (res?.data || res));
@@ -285,10 +315,25 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
           });
         }
         initialConfigRef.current = initialMap;
-        setLoadedFromCloud(true);
+        setCfgMeta(payload.meta || {});
+        setCfgSources(payload.sources || {});
+        setOtherConfigs(Array.isArray(payload.otherDeviceConfigs) ? payload.otherDeviceConfigs : []);
+        setLiveFields(Array.isArray(payload.liveFields) ? payload.liveFields : []);
+        setExtraEdits({});
+        setWorkModeOptions(Array.isArray(quick?.workModeOptions) ? quick.workModeOptions : []);
+        setPvModelOptions(Array.isArray(quick?.pvEnergyModelOptions) ? quick.pvEnergyModelOptions : []);
+        setConfigListInfo({ available: Boolean(payload.configListAvailable), count: payload.configListCount || 0, error: payload.configListError || null });
+        // Chỉ coi là "đã đọc từ Inverter" khi Cloud thực sự trả về thông số của thiết bị
+        const reported = Number(payload.deviceReportedCount || 0);
+        setLoadedFromCloud(reported > 0 || payload.sources === undefined);
+        if (payload.sources && reported === 0) {
+          setErrorMsg('⚠️ Inverter chưa báo thông số cài đặt về Cloud (DTU ngoại tuyến?). Các giá trị đang hiển thị là mặc định, KHÔNG phải giá trị thật trên máy.');
+        }
       }
     } catch (e) {
       console.warn('Lỗi đọc trạng thái cấu hình hiện tại từ Inverter:', e);
+      setLoadedFromCloud(false);
+      setErrorMsg(`Không đọc được cấu hình hiện tại từ Inverter: ${e.message}`);
     } finally {
       setLoadingCurrent(false);
     }
@@ -308,8 +353,9 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
     cutoffSoc === 20;
 
   const handleApplyRecommendedPreset = () => {
-    handleWorkModeChange('SELF_CONSUMPTION');
-    handlePvModelChange('LOAD_FIRST');
+    // Máy tự công bố bảng mã chế độ => không áp mã mặc định của Zeno (có thể là chế độ khác trên máy này)
+    if (!workModeOptions.length) handleWorkModeChange('SELF_CONSUMPTION');
+    if (!pvModelOptions.length) handlePvModelChange('LOAD_FIRST');
     handleCtMeterChange('CT');
     handleCtRatioChange('2500');
     setSyncVnTime(true);
@@ -333,7 +379,6 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
     advConfig.batteryTypeSettings === '3' &&
     advConfig.LiProtocol === '1' &&
     advConfig.maxTotalChargeCurrentSetting === '60' &&
-    advConfig.maxUtilityChargeCurrentSetting === '60' &&
     advConfig.MaximumBatteryDischargeCurrent === '100' &&
     advConfig.BatteryDischargeCurrentInGrid === '80' &&
     advConfig.StopDischargeSOC === '20' &&
@@ -344,8 +389,8 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
   const handleApplyAdvRecommendedPreset = () => {
     setAdvConfig(prev => ({
       ...prev,
-      outputSourcePrioritySetting: '4',
-      chargerSourcePrioritySetting: '2',
+      outputSourcePrioritySetting: workModeOptions.length ? prev.outputSourcePrioritySetting : '4',
+      chargerSourcePrioritySetting: pvModelOptions.length ? prev.chargerSourcePrioritySetting : '2',
       gridTieOperationSetting: '0',
       OnlyPVSell: '0',
       machineNotAllowOutput: '0',
@@ -360,7 +405,6 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
       BMSError: '0',
       TOUEnable: '0',
       maxTotalChargeCurrentSetting: '60',
-      maxUtilityChargeCurrentSetting: '60',
       MaximumBatteryDischargeCurrent: '100',
       BatteryDischargeCurrentInGrid: '80',
       StopDischargeSOC: '20',
@@ -394,8 +438,8 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
     }));
 
     setBatteryType('lithium');
-    setWorkMode('SELF_CONSUMPTION');
-    setPvEnergyModel('LOAD_FIRST');
+    if (!workModeOptions.length) setWorkMode('SELF_CONSUMPTION');
+    if (!pvModelOptions.length) setPvEnergyModel('LOAD_FIRST');
     setCtMeterType('CT');
     setCtRatio('2500');
     setLiProtocol('1');
@@ -408,6 +452,146 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
     setTimeout(() => setPresetAppliedToast(false), 2000);
   };
 
+  // ======== Hỗ trợ hiển thị theo danh sách cài đặt THẬT của máy ========
+  const isUnsupported = (key) => cfgMeta?.[key]?.supported === false;
+
+  const SOURCE_LABEL = {
+    DEVICE: { text: 'Máy báo', cls: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30' },
+    DEVICE_STATE: { text: 'Viễn trắc', cls: 'bg-cyan-500/15 text-cyan-500 border-cyan-500/30' },
+    LAST_WRITE: { text: 'Vừa ghi, chờ máy xác nhận', cls: 'bg-amber-500/15 text-amber-500 border-amber-500/30' },
+    DEFAULT: { text: 'Mặc định — KHÔNG phải giá trị trên máy', cls: 'bg-slate-500/15 text-slate-400 border-slate-500/30' }
+  };
+
+  const FieldInfo = ({ k }) => {
+    const m = cfgMeta?.[k];
+    const src = cfgSources?.[k];
+    if (!m && !src) return null;
+    if (m?.supported === false) {
+      return (
+        <div className="mb-1 text-[10px] font-semibold text-rose-400">Máy này không có thông số này — đã khóa, không gửi</div>
+      );
+    }
+    const sl = SOURCE_LABEL[src];
+    return (
+      <div className="mb-1 flex flex-wrap items-center gap-1 text-[10px]">
+        {sl && <span className={`px-1.5 py-0.5 rounded border font-semibold ${sl.cls}`}>{sl.text}</span>}
+        {m?.valueDisplay && <span className={`px-1.5 py-0.5 rounded border ${isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-slate-600'}`}>Sun Wise: {m.valueDisplay}{m.unit ? ` ${m.unit}` : ''}</span>}
+        {(m?.min !== null && m?.min !== undefined) || (m?.max !== null && m?.max !== undefined)
+          ? <span className={isDark ? 'text-slate-500' : 'text-slate-500'}>Giới hạn máy: {m.min ?? '…'} – {m.max ?? '…'}</span>
+          : null}
+        {m?.writeKey && m.writeKey !== k && <span className={isDark ? 'text-slate-500' : 'text-slate-500'}>khóa trên máy: {m.writeKey}</span>}
+      </div>
+    );
+  };
+
+  // Lựa chọn của select: dùng danh sách máy công bố; nếu không có thì dùng bảng mặc định của Zeno.
+  // Giá trị máy đang dùng mà không có trong bảng => vẫn hiện ra (không lặng lẽ nhảy sang lựa chọn đầu tiên).
+  const renderDeviceOptions = (key, fallback) => {
+    const opts = cfgMeta?.[key]?.options;
+    const current = String(advConfig[key] ?? '');
+    if (Array.isArray(opts) && opts.length) {
+      const list = opts.map(o => <option key={`dev-${o.value}`} value={String(o.value)}>{o.value}: {o.label}</option>);
+      if (current && !opts.some(o => String(o.value) === current)) list.unshift(<option key="dev-current" value={current}>{current}: (giá trị lạ máy đang dùng)</option>);
+      return list;
+    }
+    const fbValues = React.Children.toArray(fallback?.props?.children).map(c => String(c?.props?.value ?? ''));
+    if (current && !fbValues.includes(current)) {
+      return <>{<option key="cur-unknown" value={current}>{current}: (máy đang dùng — chưa rõ nghĩa)</option>}{fallback}</>;
+    }
+    return fallback;
+  };
+
+  // Hỏi lại Cloud xem Inverter đã nhận giá trị chưa (thử 4 lần, mỗi lần cách 6 giây)
+  const verifyWrites = async (deviceId, expected) => {
+    setVerifyInfo({ status: 'checking', confirmed: 0, total: Object.keys(expected).length, items: [] });
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      await new Promise(r => setTimeout(r, 6000));
+      try {
+        const v = await api.post('/stations/config/verify', { deviceId, expected });
+        const data = v?.items ? v : (v?.data || v);
+        const items = Array.isArray(data?.items) ? data.items : [];
+        const confirmed = items.filter(i => i.status === 'CONFIRMED').length;
+        setVerifyInfo({ status: confirmed === items.length ? 'done' : 'checking', confirmed, total: items.length, items, attempt, listAvailable: data?.configListAvailable });
+        if (items.length && confirmed === items.length) {
+          setSuccessMsg(`✅ Inverter đã xác nhận đủ ${confirmed}/${items.length} thông số.`);
+          return;
+        }
+      } catch (e) {
+        setVerifyInfo(prev => ({ ...(prev || {}), status: 'error', error: e.message }));
+        return;
+      }
+    }
+    setVerifyInfo(prev => ({ ...(prev || {}), status: 'timeout' }));
+  };
+
+  // Lấy dữ liệu chẩn đoán (dữ liệu thô của Cloud + cách Zeno hiểu) và HIỂN THỊ ngay trong app.
+  // Trước đây tạo file tải về bằng <a download> — WebView của app Android bỏ qua lệnh này nên bấm không có gì xảy ra.
+  const downloadDiagnostics = async () => {
+    const deviceId = station?.devices?.[0]?.deviceId;
+    setDiagError('');
+    setDiagCopied(false);
+    if (!deviceId) {
+      setDiagData(null);
+      setDiagError('Trạm chưa có Inverter liên kết (không có deviceId) — không thể lấy dữ liệu chẩn đoán.');
+      return;
+    }
+    setDiagLoading(true);
+    setDiagData({ loading: true });
+    try {
+      const res = await api.get(`/stations/diagnostics?deviceId=${encodeURIComponent(deviceId)}`);
+      const data = res?.stateFields ? res : (res?.data?.stateFields ? res.data : res);
+      if (!data || data.success === false) throw new Error(data?.message || 'Server không trả dữ liệu chẩn đoán');
+      setDiagData(data);
+    } catch (e) {
+      setDiagData(null);
+      setDiagError(`Không lấy được dữ liệu chẩn đoán: ${e.response?.data?.message || e.message}. Nếu báo "phiên không hợp lệ", hãy Đăng xuất rồi đăng nhập lại.`);
+    } finally {
+      setDiagLoading(false);
+    }
+  };
+
+  const diagText = diagData && !diagData.loading ? JSON.stringify(diagData, null, 2) : '';
+
+  const copyDiagnostics = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(diagText);
+      } else {
+        throw new Error('no clipboard');
+      }
+      setDiagCopied(true);
+    } catch (e) {
+      // Dự phòng cho WebView cũ: chọn sẵn nội dung để người dùng tự giữ & sao chép
+      const ta = document.getElementById('zeno-diag-text');
+      if (ta) { ta.focus(); ta.select(); }
+      try { document.execCommand('copy'); setDiagCopied(true); } catch (_) {}
+    }
+    setTimeout(() => setDiagCopied(false), 2500);
+  };
+
+  const shareDiagnostics = async () => {
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Zeno - dữ liệu chẩn đoán', text: diagText });
+        return;
+      }
+    } catch (e) { /* người dùng hủy */ }
+    // Trình duyệt máy tính: tải file
+    try {
+      const blob = new Blob([diagText], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `zeno-chan-doan-${diagData?.deviceId || 'thiet-bi'}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (e) {
+      copyDiagnostics();
+    }
+  };
+
   if (!isOpen) return null;
 
   const handleSaveConfig = async (e) => {
@@ -417,7 +601,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
     setErrorMsg('');
 
     try {
-      const deviceId = station?.devices?.[0]?.deviceId || '465132145264787456';
+      const deviceId = station?.devices?.[0]?.deviceId;
+      if (!deviceId) {
+        setErrorMsg('Trạm chưa có Inverter liên kết — không thể ghi cấu hình.');
+        return;
+      }
+      // An toàn: không ghi tab Nâng Cao khi chưa đọc được cấu hình thật của Inverter,
+      // nếu không toàn bộ ~41 thanh ghi sẽ bị ghi đè bằng giá trị mặc định.
+      if (activeTab !== 'quick' && !loadedFromCloud) {
+        setErrorMsg('Chưa đọc được cấu hình thật từ Inverter nên không thể ghi Cài Đặt Nâng Cao. Vui lòng kiểm tra DTU trực tuyến rồi mở lại.');
+        return;
+      }
 
       let batTypeVal = '3';
       if (batteryType === 'use') batTypeVal = '2';
@@ -426,13 +620,15 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
       else if (batteryType === 'pylon485') batTypeVal = '3';
 
       let workModeVal = advConfig.outputSourcePrioritySetting || '4';
-      if (workMode === 'BATTERY_FIRST' || workMode === '1') workModeVal = '1';
+      if (String(workMode).startsWith('RAW:')) workModeVal = String(workMode).slice(4);
+      else if (workMode === 'BATTERY_FIRST' || workMode === '1') workModeVal = '1';
       else if (workMode === 'BACKUP_UPS' || workMode === '2') workModeVal = '2';
       else if (workMode === 'FEED_IN_GRID' || workMode === '3') workModeVal = '3';
       else if (workMode === 'SELF_CONSUMPTION' || workMode === '4' || workMode === 'self') workModeVal = '4';
 
       let pvModelVal = '2';
-      if (pvEnergyModel === 'BATTERY_FIRST' || pvEnergyModel === '1') pvModelVal = '1';
+      if (String(pvEnergyModel).startsWith('RAW:')) pvModelVal = String(pvEnergyModel).slice(4);
+      else if (pvEnergyModel === 'BATTERY_FIRST' || pvEnergyModel === '1') pvModelVal = '1';
       else if (pvEnergyModel === 'GRID_FIRST' || pvEnergyModel === '3') pvModelVal = '3';
 
       const initial = initialConfigRef.current || {};
@@ -462,7 +658,6 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
         }
         if (Number(chargeCurrent) !== Number(initial.chargeCurrent)) {
           changedConfigs.maxTotalChargeCurrentSetting = String(chargeCurrent);
-          changedConfigs.maxUtilityChargeCurrentSetting = String(chargeCurrent);
         }
         if (Number(dischargeCurrent) !== Number(initial.dischargeCurrent)) {
           changedConfigs.MaximumBatteryDischargeCurrent = String(dischargeCurrent);
@@ -476,13 +671,23 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
       } else {
         // So sánh từng thanh ghi trong Cài Đặt Nâng Cao
         for (const [k, v] of Object.entries(advConfig)) {
+          if (k === 'timeSetting' || isUnsupported(k)) continue;
           const initVal = initial[k] !== undefined ? String(initial[k]) : undefined;
-          if (initVal === undefined || String(v) !== initVal) {
+          if (initVal !== undefined && String(v) !== initVal) {
             changedConfigs[k] = String(v);
           }
         }
       }
 
+      if (activeTab !== 'quick') {
+        for (const [k, v] of Object.entries(extraEdits)) {
+          if (v === '' || v === undefined || v === null) continue;
+          changedConfigs[k] = String(v);
+        }
+      }
+      for (const k of Object.keys(changedConfigs)) {
+        if (isUnsupported(k)) delete changedConfigs[k];
+      }
       const changedCount = Object.keys(changedConfigs).length;
 
       // Nếu không có thay đổi nào so với Inverter thực tế, thông báo ngay và đóng modal
@@ -497,10 +702,26 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
 
       console.log(`[RemoteConfigModal] Đẩy ${changedCount} thanh ghi thay đổi xuống Inverter:`, changedConfigs);
 
-      await api.post('/stations/config/batch-write', { deviceId, configs: changedConfigs });
+      if (syncVnTime) changedConfigs.sync_vn_time = '1'; // server tự điền giờ Việt Nam hiện tại
 
-      // Cập nhật lại initial snapshot sau khi ghi thành công
-      Object.assign(initialConfigRef.current, changedConfigs);
+      const result = await api.post('/stations/config/batch-write', { deviceId, configs: changedConfigs });
+      const results = Array.isArray(result?.results) ? result.results : [];
+      const failed = results.filter(r => !r.success);
+
+      // Cập nhật snapshot CHỈ với các thanh ghi Cloud đã nhận thành công
+      for (const r of results) {
+        if (r.success) initialConfigRef.current[r.key] = r.value;
+      }
+      const okKeys = new Set(results.filter(r => r.success).map(r => r.key));
+      if (okKeys.size) {
+        setOtherConfigs(prev => prev.map(c => (okKeys.has(c.key) && extraEdits[c.key] !== undefined ? { ...c, value: extraEdits[c.key], valueDisplay: c.valueDisplay === String(c.value) ? extraEdits[c.key] : c.valueDisplay } : c)));
+        setExtraEdits(prev => { const n = { ...prev }; okKeys.forEach(k => delete n[k]); return n; });
+      }
+      if (failed.length > 0 || result?.success === false) {
+        const okCount = result?.syncedCount ?? (results.length - failed.length);
+        setErrorMsg(`⚠️ Chỉ ghi được ${okCount}/${result?.total ?? results.length} thông số. Thất bại: ${failed.map(f => `${f.key}${f.message ? ` (${f.message})` : ''}`).join(', ') || result?.message}`);
+        return;
+      }
       if (activeTab === 'quick') {
         initialConfigRef.current.workMode = workMode;
         initialConfigRef.current.pvEnergyModel = pvEnergyModel;
@@ -515,11 +736,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
         initialConfigRef.current.cutoffSoc = cutoffSoc;
       }
 
-      setSuccessMsg(`⚡ Đã đồng bộ thành công ${changedCount} thông số thay đổi xuống Inverter!`);
-      setTimeout(() => {
-        setSuccessMsg('');
-        onClose();
-      }, 1500);
+      const sentOk = results.filter(r => r.success && !r.skipped);
+      setSuccessMsg(`✅ Cloud hãng đã nhận ${sentOk.length} lệnh${result?.skippedCount ? ` (${result.skippedCount} thông số đã đúng sẵn)` : ''}. Đang chờ Inverter xác nhận...`);
+      if (sentOk.length > 0) {
+        verifyWrites(deviceId, Object.fromEntries(sentOk.map(r => [r.key, r.value])));
+      }
     } catch (err) {
       setErrorMsg(err.response?.data?.message || err.message || 'Lỗi ghi cấu hình từ xa');
     } finally {
@@ -624,6 +845,82 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
             </div>
           )}
 
+
+          {/* Trạng thái nguồn dữ liệu cấu hình + xác nhận sau khi ghi + chẩn đoán */}
+          <div className={`p-3 rounded-xl border text-[11px] sm:text-xs space-y-2 ${isDark ? 'bg-slate-900/60 border-slate-800 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                {configListInfo === null ? 'Đang đọc danh sách cài đặt của Inverter...'
+                  : configListInfo.available
+                    ? <>📋 Đã đọc <b>{configListInfo.count}</b> cài đặt từ chính Inverter (giống app Sun Wise). Ô có nhãn <b>“Mặc định”</b> là máy không báo giá trị.</>
+                    : <>⚠️ Không đọc được danh sách cài đặt của Inverter{configListInfo.error ? ` (${configListInfo.error})` : ''}. Chỉ hiển thị giá trị viễn trắc đọc lại — hãy kiểm tra DTU trực tuyến.</>}
+              </span>
+              <button
+                type="button"
+                onClick={downloadDiagnostics}
+                disabled={diagLoading}
+                className={`px-2.5 py-1 rounded-lg border font-bold flex items-center gap-1 cursor-pointer ${isDark ? 'border-slate-700 hover:border-cyan-500 text-slate-200' : 'border-slate-300 hover:border-cyan-600 text-slate-700 bg-white'}`}
+                title="Tải file JSON gồm dữ liệu thô của Cloud và cách Zeno đang hiểu, để đối chiếu với app Sun Wise"
+              >
+                <Activity className="w-3.5 h-3.5" /> {diagLoading ? 'Đang lấy...' : 'Xem dữ liệu chẩn đoán'}
+              </button>
+            </div>
+            {diagError && (
+              <div className="text-rose-400 font-semibold">{diagError}</div>
+            )}
+            {diagData && (
+              <div className={`rounded-lg border p-2 space-y-2 ${isDark ? 'border-slate-700 bg-slate-950/60' : 'border-slate-300 bg-white'}`}>
+                {diagData.loading ? (
+                  <div className="text-amber-500">⏳ Đang đọc dữ liệu thô từ Cloud hãng...</div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 font-mono text-[10px]">
+                      <span>Viễn trắc: <b>{diagData.responses?.stateLatest?.fieldCount ?? 0}</b> khóa</span>
+                      <span>Luồng NL: <b>{diagData.responses?.energyFlow?.fieldCount ?? 0}</b> khóa</span>
+                      <span>Cài đặt: <b>{diagData.responses?.configList?.count ?? 0}</b> mục</span>
+                      <span>Cân bằng NL: <b className={diagData.interpreted?.energyBalance?.ok === false ? 'text-rose-400' : 'text-emerald-500'}>{diagData.interpreted?.energyBalance?.bestConvention || diagData.interpreted?.energyBalance?.reason || '--'}</b></span>
+                    </div>
+                    {diagData.interpreted?.keysUsed && (
+                      <div className="font-mono text-[10px] leading-relaxed">
+                        {Object.entries(diagData.interpreted.keysUsed).map(([k, v]) => `${k} ← ${v}`).join(' · ')}
+                      </div>
+                    )}
+                    <textarea
+                      id="zeno-diag-text"
+                      readOnly
+                      value={diagText}
+                      className={`w-full h-40 font-mono text-[10px] rounded border p-1.5 ${isDark ? 'bg-slate-900 border-slate-700 text-slate-200' : 'bg-slate-50 border-slate-300 text-slate-800'}`}
+                    />
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={copyDiagnostics} className="px-2.5 py-1 rounded-lg border border-cyan-500/40 text-cyan-500 font-bold cursor-pointer">
+                        {diagCopied ? '✓ Đã sao chép' : 'Sao chép'}
+                      </button>
+                      <button type="button" onClick={shareDiagnostics} className="px-2.5 py-1 rounded-lg border border-emerald-500/40 text-emerald-500 font-bold cursor-pointer">
+                        Chia sẻ / Lưu file
+                      </button>
+                      <button type="button" onClick={() => setDiagData(null)} className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${isDark ? 'border-slate-700 text-slate-400' : 'border-slate-300 text-slate-600'}`}>
+                        Đóng
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+            {verifyInfo && (
+              <div className={verifyInfo.status === 'done' ? 'text-emerald-500 font-semibold' : (verifyInfo.status === 'checking' ? 'text-amber-500' : 'text-rose-400')}>
+                {verifyInfo.status === 'checking' && `⏳ Đang chờ Inverter xác nhận: ${verifyInfo.confirmed}/${verifyInfo.total} thông số...`}
+                {verifyInfo.status === 'done' && `✅ Inverter đã xác nhận ${verifyInfo.confirmed}/${verifyInfo.total} thông số.`}
+                {verifyInfo.status === 'timeout' && `⚠️ Sau ~25 giây Inverter mới xác nhận ${verifyInfo.confirmed}/${verifyInfo.total} thông số. Lệnh đã nằm trên Cloud; nếu DTU đang ngoại tuyến, máy sẽ nhận khi kết nối lại. Mở lại cửa sổ này sau ít phút để kiểm tra.`}
+                {verifyInfo.status === 'error' && `⚠️ Không kiểm tra lại được: ${verifyInfo.error}`}
+                {Array.isArray(verifyInfo.items) && verifyInfo.items.some(i => i.status !== 'CONFIRMED') && verifyInfo.status !== 'checking' && (
+                  <div className="mt-1 font-mono text-[10px] opacity-90">
+                    {verifyInfo.items.filter(i => i.status !== 'CONFIRMED').map(i => `${i.key}: gửi ${i.expected}, máy đang ${i.current ?? '?'}`).join(' · ')}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* ================= TAB 1: CÀI ĐẶT NHANH (MẶC ĐỊNH CHUẨN THEO HÌNH) ================= */}
           {activeTab === 'quick' && (
             <div className="space-y-4 animate-fade-in">
@@ -665,18 +962,25 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         isDark ? 'bg-[#101828] border-slate-800 text-slate-100 hover:border-amber-500/60' : 'bg-white border-slate-300 text-slate-900 shadow-sm hover:border-amber-500'
                       } border focus:border-amber-500 text-xs font-bold rounded-xl py-2.5 pl-3.5 pr-9 appearance-none cursor-pointer focus:outline-none transition`}
                     >
+                      {workModeOptions.length > 0 ? workModeOptions.map(o => (
+                        <option key={o.value} value={`RAW:${o.value}`} className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}>{o.value}: {o.label}</option>
+                      )) : (<>
+                      {String(workMode).startsWith('RAW:') && (
+                        <option value={workMode} className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}>Mã {String(workMode).slice(4)} (máy đang dùng — chưa rõ nghĩa)</option>
+                      )}
                       <option value="SELF_CONSUMPTION" className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}>
-                        ⚡ 4: self (Tự dùng / Self-Consumption)
+                        ⚡ 4: Selfuse (Tự dùng)
                       </option>
                       <option value="BATTERY_FIRST" className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}>
-                        🔋 1: Solar First (Ưu tiên PV)
+                        🔋 1: SBU (PV → Pin → Lưới)
                       </option>
                       <option value="BACKUP_UPS" className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}>
-                        🛡️ 2: Utility First (Ưu tiên lưới)
+                        🛡️ 2: MKS (Ưu tiên lưới)
                       </option>
                       <option value="FEED_IN_GRID" className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}>
                         🌐 3: SUB (Solar Utility Battery)
                       </option>
+                      </>)}
                     </select>
                     <ChevronDown className={`w-4 h-4 ${isDark ? 'text-slate-400' : 'text-slate-500'} absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none`} />
                   </div>
@@ -685,7 +989,7 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                 {/* 2. Mô Hình Năng Lượng PV -> Mặc định: Load First */}
                 <div className="space-y-1">
                   <label className={`text-xs font-bold ${isDark ? 'text-slate-300' : 'text-slate-700'} block`}>
-                    2. Mô Hình Năng Lượng PV (Chế độ ưu tiên sạc PV — chargerSourcePrioritySetting)
+                    2. Ưu Tiên Nguồn Sạc Pin (chargerSourcePrioritySetting)
                   </label>
                   <div className="relative">
                     <select
@@ -695,15 +999,22 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         isDark ? 'bg-[#101828] border-slate-800 text-slate-100 hover:border-cyan-500/60' : 'bg-white border-slate-300 text-slate-900 shadow-sm hover:border-cyan-500'
                       } border focus:border-cyan-500 text-xs font-bold rounded-xl py-2.5 pl-3.5 pr-9 appearance-none cursor-pointer focus:outline-none transition`}
                     >
+                      {pvModelOptions.length > 0 ? pvModelOptions.map(o => (
+                        <option key={o.value} value={`RAW:${o.value}`} className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}>{o.value}: {o.label}</option>
+                      )) : (<>
+                      {String(pvEnergyModel).startsWith('RAW:') && (
+                        <option value={pvEnergyModel} className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}>Mã {String(pvEnergyModel).slice(4)} (máy đang dùng — chưa rõ nghĩa)</option>
+                      )}
                       <option value="LOAD_FIRST" className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}>
-                        ☀️ Ưu Tiên Tải Đầu Tiên (Load First) — Chuẩn tối ưu
+                        ☀️ 2: Chỉ năng lượng mặt trời (không sạc từ lưới)
                       </option>
                       <option value="BATTERY_FIRST" className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}>
-                        🔋 Ưu Tiên Sạc Pin (Battery First / Solar Only)
+                        ⚡ 1: Lưới điện hoặc năng lượng mặt trời
                       </option>
                       <option value="GRID_FIRST" className={isDark ? 'bg-slate-900 text-white' : 'bg-white text-slate-900'}>
-                        ⚡ Ưu Tiên Hòa Lưới (Grid First / Solar & Grid)
+                        🔆 3: Năng lượng mặt trời trước, thiếu thì sạc lưới
                       </option>
+                      </>)}
                     </select>
                     <ChevronDown className={`w-4 h-4 ${isDark ? 'text-slate-400' : 'text-slate-500'} absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none`} />
                   </div>
@@ -993,15 +1304,19 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           outputSourcePrioritySetting
                         </label>
+                        <FieldInfo k="outputSourcePrioritySetting" />
                         <select
                           value={advConfig.outputSourcePrioritySetting}
+                          disabled={isUnsupported('outputSourcePrioritySetting')}
                           onChange={e => handleAdvChange('outputSourcePrioritySetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
-                          <option value="4">4: self (Tự dùng / Self-Consumption)</option>
-                          <option value="1">1: Solar First (Ưu tiên PV)</option>
-                          <option value="2">2: Utility First (Ưu tiên lưới)</option>
+                          {renderDeviceOptions('outputSourcePrioritySetting', <>
+                          <option value="4">4: Selfuse (Tự dùng)</option>
+                          <option value="1">1: SBU (PV → Pin → Lưới)</option>
+                          <option value="2">2: MKS (Ưu tiên lưới)</option>
                           <option value="3">3: SUB (Solar Utility Battery)</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1009,14 +1324,18 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           chargerSourcePrioritySetting
                         </label>
+                        <FieldInfo k="chargerSourcePrioritySetting" />
                         <select
                           value={advConfig.chargerSourcePrioritySetting}
+                          disabled={isUnsupported('chargerSourcePrioritySetting')}
                           onChange={e => handleAdvChange('chargerSourcePrioritySetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
-                          <option value="2">2: Solar First (Load First)</option>
-                          <option value="1">1: Solar Only (Chỉ dùng PV)</option>
-                          <option value="3">3: Solar & Grid (Sạc cả lưới)</option>
+                          {renderDeviceOptions('chargerSourcePrioritySetting', <>
+                          <option value="2">2: Chỉ năng lượng mặt trời</option>
+                          <option value="1">1: Lưới điện hoặc NLMT</option>
+                          <option value="3">3: NLMT trước, thiếu thì lưới</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1024,13 +1343,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           gridTieOperationSetting (Hòa lưới)
                         </label>
+                        <FieldInfo k="gridTieOperationSetting" />
                         <select
                           value={advConfig.gridTieOperationSetting}
+                          disabled={isUnsupported('gridTieOperationSetting')}
                           onChange={e => handleAdvChange('gridTieOperationSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('gridTieOperationSetting', <>
                           <option value="0">0: Zero Export (Bám tải)</option>
                           <option value="1">1: Feed-in (Phát lưới)</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1038,13 +1361,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           OnlyPVSell (Chỉ bán điện PV)
                         </label>
+                        <FieldInfo k="OnlyPVSell" />
                         <select
                           value={advConfig.OnlyPVSell}
+                          disabled={isUnsupported('OnlyPVSell')}
                           onChange={e => handleAdvChange('OnlyPVSell', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('OnlyPVSell', <>
                           <option value="0">0: Tắt</option>
                           <option value="1">1: Bật</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1052,13 +1379,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           machineNotAllowOutput (Khóa ngắt ngõ ra)
                         </label>
+                        <FieldInfo k="machineNotAllowOutput" />
                         <select
                           value={advConfig.machineNotAllowOutput}
+                          disabled={isUnsupported('machineNotAllowOutput')}
                           onChange={e => handleAdvChange('machineNotAllowOutput', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('machineNotAllowOutput', <>
                           <option value="0">0: Bình thường</option>
                           <option value="1">1: Khóa ngắt đầu ra</option>
+                          </>)}
                         </select>
                       </div>
                     </div>
@@ -1086,13 +1417,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           CT_MeterSetting (Cảm biến đo)
                         </label>
+                        <FieldInfo k="CT_MeterSetting" />
                         <select
                           value={advConfig.CT_MeterSetting}
+                          disabled={isUnsupported('CT_MeterSetting')}
                           onChange={e => handleAdvChange('CT_MeterSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('CT_MeterSetting', <>
                           <option value="1">1: Kẹp dòng CT</option>
                           <option value="2">2: Đồng hồ Meter RS485</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1100,9 +1435,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           CTRatio (Tỷ lệ biến dòng CT)
                         </label>
+                        <FieldInfo k="CTRatio" />
                         <input
                           type="number"
                           value={advConfig.CTRatio}
+                          disabled={isUnsupported('CTRatio')}
                           onChange={e => handleAdvChange('CTRatio', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-cyan-500`}
                           placeholder="1"
@@ -1113,9 +1450,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           ZeroToGrid (Công suất bù Zero Watt)
                         </label>
+                        <FieldInfo k="ZeroToGrid" />
                         <input
                           type="number"
                           value={advConfig.ZeroToGrid}
+                          disabled={isUnsupported('ZeroToGrid')}
                           onChange={e => handleAdvChange('ZeroToGrid', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-cyan-500`}
                           placeholder="0 W"
@@ -1126,9 +1465,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           FeedPower (Giới hạn công suất phát Watt)
                         </label>
+                        <FieldInfo k="FeedPower" />
                         <input
                           type="number"
                           value={advConfig.FeedPower}
+                          disabled={isUnsupported('FeedPower')}
                           onChange={e => handleAdvChange('FeedPower', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-cyan-500`}
                           placeholder="0 W"
@@ -1159,15 +1500,19 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           batteryTypeSettings (Loại pin)
                         </label>
+                        <FieldInfo k="batteryTypeSettings" />
                         <select
                           value={advConfig.batteryTypeSettings}
+                          disabled={isUnsupported('batteryTypeSettings')}
                           onChange={e => handleAdvChange('batteryTypeSettings', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('batteryTypeSettings', <>
                           <option value="3">3: Lithium (Giao tiếp BMS)</option>
                           <option value="2">2: USE (User-defined Tự định nghĩa)</option>
                           <option value="0">0: AGM (Kín khí)</option>
                           <option value="1">1: FLD (Axit ngập)</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1175,14 +1520,18 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           LiProtocol (Giao thức Lithium)
                         </label>
+                        <FieldInfo k="LiProtocol" />
                         <select
                           value={advConfig.LiProtocol}
+                          disabled={isUnsupported('LiProtocol')}
                           onChange={e => handleAdvChange('LiProtocol', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 font-mono focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('LiProtocol', <>
                           <option value="1">1: CANBUS (CANBUS Lithium)</option>
                           <option value="0">0: pylon485 (Pylontech)</option>
                           <option value="2">2: Deye / Growatt</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1190,13 +1539,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           LiActive (Kích hoạt Lithium)
                         </label>
+                        <FieldInfo k="LiActive" />
                         <select
                           value={advConfig.LiActive}
+                          disabled={isUnsupported('LiActive')}
                           onChange={e => handleAdvChange('LiActive', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('LiActive', <>
                           <option value="1">1: Bật</option>
                           <option value="0">0: Tắt</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1204,9 +1557,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           BMSAddress (Địa chỉ cổng BMS)
                         </label>
+                        <FieldInfo k="BMSAddress" />
                         <input
                           type="number"
                           value={advConfig.BMSAddress}
+                          disabled={isUnsupported('BMSAddress')}
                           onChange={e => handleAdvChange('BMSAddress', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-cyan-500`}
                           placeholder="0"
@@ -1217,13 +1572,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           BMSError (Xử lý khi lỗi BMS)
                         </label>
+                        <FieldInfo k="BMSError" />
                         <select
                           value={advConfig.BMSError}
+                          disabled={isUnsupported('BMSError')}
                           onChange={e => handleAdvChange('BMSError', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('BMSError', <>
                           <option value="0">0: Cảnh báo</option>
                           <option value="1">1: Ngắt sạc / xả</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1231,13 +1590,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           TOUEnable (Cài đặt theo khung giờ)
                         </label>
+                        <FieldInfo k="TOUEnable" />
                         <select
                           value={advConfig.TOUEnable}
+                          disabled={isUnsupported('TOUEnable')}
                           onChange={e => handleAdvChange('TOUEnable', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('TOUEnable', <>
                           <option value="0">0: Tắt</option>
                           <option value="1">1: Bật</option>
+                          </>)}
                         </select>
                       </div>
                     </div>
@@ -1265,9 +1628,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           maxTotalChargeCurrentSetting (Dòng sạc tối đa A)
                         </label>
+                        <FieldInfo k="maxTotalChargeCurrentSetting" />
                         <input
                           type="number"
                           value={advConfig.maxTotalChargeCurrentSetting}
+                          disabled={isUnsupported('maxTotalChargeCurrentSetting')}
                           onChange={e => handleAdvChange('maxTotalChargeCurrentSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-amber-400' : 'bg-white border-slate-300 text-amber-700 shadow-sm'} border text-xs rounded-lg p-2 font-mono font-bold focus:outline-none focus:border-cyan-500`}
                         />
@@ -1277,9 +1642,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           maxUtilityChargeCurrentSetting (Dòng sạc lưới A)
                         </label>
+                        <FieldInfo k="maxUtilityChargeCurrentSetting" />
                         <input
                           type="number"
                           value={advConfig.maxUtilityChargeCurrentSetting}
+                          disabled={isUnsupported('maxUtilityChargeCurrentSetting')}
                           onChange={e => handleAdvChange('maxUtilityChargeCurrentSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-amber-400' : 'bg-white border-slate-300 text-amber-700 shadow-sm'} border text-xs rounded-lg p-2 font-mono font-bold focus:outline-none focus:border-cyan-500`}
                         />
@@ -1289,9 +1656,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           MaximumBatteryDischargeCurrent (Dòng xả tối đa A)
                         </label>
+                        <FieldInfo k="MaximumBatteryDischargeCurrent" />
                         <input
                           type="number"
                           value={advConfig.MaximumBatteryDischargeCurrent}
+                          disabled={isUnsupported('MaximumBatteryDischargeCurrent')}
                           onChange={e => handleAdvChange('MaximumBatteryDischargeCurrent', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-cyan-400' : 'bg-white border-slate-300 text-cyan-700 shadow-sm'} border text-xs rounded-lg p-2 font-mono font-bold focus:outline-none focus:border-cyan-500`}
                         />
@@ -1301,9 +1670,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           BatteryDischargeCurrentInGrid (Dòng xả khi có lưới A)
                         </label>
+                        <FieldInfo k="BatteryDischargeCurrentInGrid" />
                         <input
                           type="number"
                           value={advConfig.BatteryDischargeCurrentInGrid}
+                          disabled={isUnsupported('BatteryDischargeCurrentInGrid')}
                           onChange={e => handleAdvChange('BatteryDischargeCurrentInGrid', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-cyan-400' : 'bg-white border-slate-300 text-cyan-700 shadow-sm'} border text-xs rounded-lg p-2 font-mono font-bold focus:outline-none focus:border-cyan-500`}
                         />
@@ -1313,9 +1684,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           StopDischargeSOC (Ngưỡng ngắt xả %)
                         </label>
+                        <FieldInfo k="StopDischargeSOC" />
                         <input
                           type="number"
                           value={advConfig.StopDischargeSOC}
+                          disabled={isUnsupported('StopDischargeSOC')}
                           onChange={e => handleAdvChange('StopDischargeSOC', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-emerald-400' : 'bg-white border-slate-300 text-emerald-700 shadow-sm'} border text-xs rounded-lg p-2 font-mono font-bold focus:outline-none focus:border-cyan-500`}
                         />
@@ -1325,9 +1698,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           UnderSOC (Ngưỡng cảnh báo pin yếu %)
                         </label>
+                        <FieldInfo k="UnderSOC" />
                         <input
                           type="number"
                           value={advConfig.UnderSOC}
+                          disabled={isUnsupported('UnderSOC')}
                           onChange={e => handleAdvChange('UnderSOC', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-emerald-400' : 'bg-white border-slate-300 text-emerald-700 shadow-sm'} border text-xs rounded-lg p-2 font-mono font-bold focus:outline-none focus:border-cyan-500`}
                         />
@@ -1337,9 +1712,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           RedischargeSOC (Ngưỡng phục hồi xả %)
                         </label>
+                        <FieldInfo k="RedischargeSOC" />
                         <input
                           type="number"
                           value={advConfig.RedischargeSOC}
+                          disabled={isUnsupported('RedischargeSOC')}
                           onChange={e => handleAdvChange('RedischargeSOC', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-emerald-400' : 'bg-white border-slate-300 text-emerald-700 shadow-sm'} border text-xs rounded-lg p-2 font-mono font-bold focus:outline-none focus:border-cyan-500`}
                         />
@@ -1349,9 +1726,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           MaxChargeSOC (Ngưỡng sạc đầy tối đa %)
                         </label>
+                        <FieldInfo k="MaxChargeSOC" />
                         <input
                           type="number"
                           value={advConfig.MaxChargeSOC}
+                          disabled={isUnsupported('MaxChargeSOC')}
                           onChange={e => handleAdvChange('MaxChargeSOC', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-emerald-400' : 'bg-white border-slate-300 text-emerald-700 shadow-sm'} border text-xs rounded-lg p-2 font-mono font-bold focus:outline-none focus:border-cyan-500`}
                         />
@@ -1381,10 +1760,12 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           bulkChargingVoltageSetting (Điện áp sạc hấp thụ V)
                         </label>
+                        <FieldInfo k="bulkChargingVoltageSetting" />
                         <input
                           type="number"
                           step="0.1"
                           value={advConfig.bulkChargingVoltageSetting}
+                          disabled={isUnsupported('bulkChargingVoltageSetting')}
                           onChange={e => handleAdvChange('bulkChargingVoltageSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-cyan-500`}
                         />
@@ -1394,10 +1775,12 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           flotingChargingVoltageSetting (Điện áp sạc thả nổi V)
                         </label>
+                        <FieldInfo k="flotingChargingVoltageSetting" />
                         <input
                           type="number"
                           step="0.1"
                           value={advConfig.flotingChargingVoltageSetting}
+                          disabled={isUnsupported('flotingChargingVoltageSetting')}
                           onChange={e => handleAdvChange('flotingChargingVoltageSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-cyan-500`}
                         />
@@ -1407,10 +1790,12 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           LowBatteryCutOffVoltageSetting (Điện áp cắt pin yếu V)
                         </label>
+                        <FieldInfo k="LowBatteryCutOffVoltageSetting" />
                         <input
                           type="number"
                           step="0.1"
                           value={advConfig.LowBatteryCutOffVoltageSetting}
+                          disabled={isUnsupported('LowBatteryCutOffVoltageSetting')}
                           onChange={e => handleAdvChange('LowBatteryCutOffVoltageSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-cyan-500`}
                         />
@@ -1420,10 +1805,12 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           comebackBatteryModeVolSBUPriority (V phục hồi Pin)
                         </label>
+                        <FieldInfo k="comebackBatteryModeVolSBUPriority" />
                         <input
                           type="number"
                           step="0.1"
                           value={advConfig.comebackBatteryModeVolSBUPriority}
+                          disabled={isUnsupported('comebackBatteryModeVolSBUPriority')}
                           onChange={e => handleAdvChange('comebackBatteryModeVolSBUPriority', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-cyan-500`}
                         />
@@ -1433,10 +1820,12 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           batteryEqualizationVoltageSetting (Điện áp cân bằng V)
                         </label>
+                        <FieldInfo k="batteryEqualizationVoltageSetting" />
                         <input
                           type="number"
                           step="0.1"
                           value={advConfig.batteryEqualizationVoltageSetting}
+                          disabled={isUnsupported('batteryEqualizationVoltageSetting')}
                           onChange={e => handleAdvChange('batteryEqualizationVoltageSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-cyan-500`}
                         />
@@ -1446,9 +1835,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           batteryEqualizationIntervalSetting (Chu kỳ cân bằng ngày)
                         </label>
+                        <FieldInfo k="batteryEqualizationIntervalSetting" />
                         <input
                           type="number"
                           value={advConfig.batteryEqualizationIntervalSetting}
+                          disabled={isUnsupported('batteryEqualizationIntervalSetting')}
                           onChange={e => handleAdvChange('batteryEqualizationIntervalSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-cyan-500`}
                         />
@@ -1478,13 +1869,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           acInputRangeSetting (Dải điện lưới đầu vào)
                         </label>
+                        <FieldInfo k="acInputRangeSetting" />
                         <select
                           value={advConfig.acInputRangeSetting}
+                          disabled={isUnsupported('acInputRangeSetting')}
                           onChange={e => handleAdvChange('acInputRangeSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('acInputRangeSetting', <>
                           <option value="1">1: UPS (170V - 280V)</option>
                           <option value="0">0: Appliance (90V - 280V)</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1492,14 +1887,18 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           outputVoltageSettings (Điện áp đầu ra)
                         </label>
+                        <FieldInfo k="outputVoltageSettings" />
                         <select
                           value={advConfig.outputVoltageSettings}
+                          disabled={isUnsupported('outputVoltageSettings')}
                           onChange={e => handleAdvChange('outputVoltageSettings', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('outputVoltageSettings', <>
                           <option value="230">230 V (Chuẩn Việt Nam)</option>
                           <option value="220">220 V</option>
                           <option value="240">240 V</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1507,13 +1906,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           outputFrequencySetting (Tần số đầu ra)
                         </label>
+                        <FieldInfo k="outputFrequencySetting" />
                         <select
                           value={advConfig.outputFrequencySetting}
+                          disabled={isUnsupported('outputFrequencySetting')}
                           onChange={e => handleAdvChange('outputFrequencySetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('outputFrequencySetting', <>
                           <option value="0">50 Hz</option>
                           <option value="1">60 Hz</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1521,13 +1924,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           GFCICheck (Kiểm tra rò điện đất GFCI)
                         </label>
+                        <FieldInfo k="GFCICheck" />
                         <select
                           value={advConfig.GFCICheck}
+                          disabled={isUnsupported('GFCICheck')}
                           onChange={e => handleAdvChange('GFCICheck', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('GFCICheck', <>
                           <option value="1">1: Bật</option>
                           <option value="0">0: Tắt</option>
+                          </>)}
                         </select>
                       </div>
                     </div>
@@ -1555,13 +1962,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           DualOutputSwitch (Công tắc ngõ ra phụ SmartLoad)
                         </label>
+                        <FieldInfo k="DualOutputSwitch" />
                         <select
                           value={advConfig.DualOutputSwitch}
+                          disabled={isUnsupported('DualOutputSwitch')}
                           onChange={e => handleAdvChange('DualOutputSwitch', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('DualOutputSwitch', <>
                           <option value="0">0: Tắt</option>
                           <option value="1">1: Bật</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1569,9 +1980,11 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           epsOnSOC (Ngưỡng SOC bật lại EPS %)
                         </label>
+                        <FieldInfo k="epsOnSOC" />
                         <input
                           type="number"
                           value={advConfig.epsOnSOC}
+                          disabled={isUnsupported('epsOnSOC')}
                           onChange={e => handleAdvChange('epsOnSOC', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs rounded-lg p-2 font-mono focus:outline-none focus:border-cyan-500`}
                         />
@@ -1581,13 +1994,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           overloadAutoRestartStatusSetting (Tự khởi động khi quá tải)
                         </label>
+                        <FieldInfo k="overloadAutoRestartStatusSetting" />
                         <select
                           value={advConfig.overloadAutoRestartStatusSetting}
+                          disabled={isUnsupported('overloadAutoRestartStatusSetting')}
                           onChange={e => handleAdvChange('overloadAutoRestartStatusSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('overloadAutoRestartStatusSetting', <>
                           <option value="1">1: Bật</option>
                           <option value="0">0: Tắt</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1595,13 +2012,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           overTemperatureAutoRestartStatusSetting (Tự khởi động quá nhiệt)
                         </label>
+                        <FieldInfo k="overTemperatureAutoRestartStatusSetting" />
                         <select
                           value={advConfig.overTemperatureAutoRestartStatusSetting}
+                          disabled={isUnsupported('overTemperatureAutoRestartStatusSetting')}
                           onChange={e => handleAdvChange('overTemperatureAutoRestartStatusSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('overTemperatureAutoRestartStatusSetting', <>
                           <option value="1">1: Bật</option>
                           <option value="0">0: Tắt</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1609,13 +2030,17 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           transferToBypassOverloadStatusSetting (Chuyển Bypass khi quá tải)
                         </label>
+                        <FieldInfo k="transferToBypassOverloadStatusSetting" />
                         <select
                           value={advConfig.transferToBypassOverloadStatusSetting}
+                          disabled={isUnsupported('transferToBypassOverloadStatusSetting')}
                           onChange={e => handleAdvChange('transferToBypassOverloadStatusSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('transferToBypassOverloadStatusSetting', <>
                           <option value="1">1: Bật</option>
                           <option value="0">0: Tắt</option>
+                          </>)}
                         </select>
                       </div>
 
@@ -1623,19 +2048,30 @@ export default function RemoteConfigModal({ station, isOpen, onClose }) {
                         <label className={`text-[11px] font-semibold ${isDark ? 'text-slate-400' : 'text-slate-700'} block mb-1`}>
                           ledPatternLightSetting (Đèn LED trang trí)
                         </label>
+                        <FieldInfo k="ledPatternLightSetting" />
                         <select
                           value={advConfig.ledPatternLightSetting}
+                          disabled={isUnsupported('ledPatternLightSetting')}
                           onChange={e => handleAdvChange('ledPatternLightSetting', e.target.value)}
                           className={`w-full ${isDark ? 'bg-slate-900 border-slate-750 text-white' : 'bg-white border-slate-300 text-slate-900 shadow-sm'} border text-xs font-medium rounded-lg p-2 focus:outline-none focus:border-cyan-500`}
                         >
+                          {renderDeviceOptions('ledPatternLightSetting', <>
                           <option value="1">1: Bật RGB</option>
                           <option value="0">0: Tắt</option>
+                          </>)}
                         </select>
                       </div>
                     </div>
                   </div>
                 )}
               </div>
+              <DeviceExtraSettings
+                isDark={isDark}
+                configs={otherConfigs}
+                liveFields={liveFields}
+                edits={extraEdits}
+                onEdit={handleExtraEdit}
+              />
             </div>
           )}
         </form>

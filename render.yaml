@@ -7,9 +7,20 @@ services:
     buildCommand: npm run build
     startCommand: npm start
     envVars:
+      - key: TZ
+        value: Asia/Ho_Chi_Minh
       - key: NODE_VERSION
         value: 20.18.0
       - key: SISELI_BASE_URL
         value: https://bha-solar.pages.dev/api
       - key: PORT
         value: 10000
+      # BẮT BUỘC đặt trong Dashboard (không ghi giá trị vào file):
+      - key: ZENO_SESSION_SECRET      # >= 32 ký tự ngẫu nhiên, ký phiên đăng nhập
+        sync: false
+      - key: ZENO_MASTER_PASSWORD     # mật khẩu tài khoản Tổng (>= 8 ký tự)
+        sync: false
+      - key: SISELI_MASTER_ACCOUNT    # tài khoản Cloud Sun Wise dùng làm cổng Master
+        sync: false
+      - key: SISELI_MASTER_PASSWORD
+        sync: false

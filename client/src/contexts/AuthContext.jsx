@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { authService } from '../services/api';
+import axios from 'axios';
+import { authService, getBaseURL } from '../services/api';
 
 const AuthContext = createContext(null);
 
@@ -11,6 +12,41 @@ export const AuthProvider = ({ children }) => {
   const [token, setToken] = useState(() => localStorage.getItem('zeno_token') || null);
   const [mode, setMode] = useState(() => localStorage.getItem('zeno_mode') || 'DEMO');
   const [loading, setLoading] = useState(false);
+
+  // Kiểm tra lại phiên đã lưu mỗi lần mở app: vai trò (đại lý / người dùng cuối) lấy từ SERVER,
+  // không tin bản lưu trong máy. Phiên kiểu cũ (trước khi đổi phân quyền) bị server từ chối => về màn hình đăng nhập.
+  useEffect(() => {
+    const saved = localStorage.getItem('zeno_token');
+    if (!saved || saved.startsWith('demo_token')) return;
+    let cancelled = false;
+    const clearSession = () => {
+      localStorage.removeItem('zeno_user');
+      localStorage.removeItem('zeno_token');
+      localStorage.removeItem('zeno_refresh_token');
+      setUser(null);
+      setToken(null);
+    };
+    // Token kiểu cũ không có chữ ký (".") — chắc chắn không còn hợp lệ
+    if (!saved.includes('.')) { clearSession(); return; }
+    axios.post(`${getBaseURL()}/auth/refresh`, { token: saved }, { headers: { Authorization: `Bearer ${saved}` }, timeout: 30000 })
+      .then(({ data }) => {
+        if (cancelled || !data?.success || !data.token) return;
+        localStorage.setItem('zeno_token', data.token);
+        setToken(data.token);
+        if (data.user) {
+          setUser(prev => {
+            const next = { ...(prev || {}), ...data.user };
+            localStorage.setItem('zeno_user', JSON.stringify(next));
+            return next;
+          });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled && err.response?.status === 401) clearSession();
+        // lỗi mạng: giữ phiên, thử lại lần mở app sau
+      });
+    return () => { cancelled = true; };
+  }, []);
 
   const login = async (credentials) => {
     setLoading(true);

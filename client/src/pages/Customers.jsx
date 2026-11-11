@@ -97,7 +97,7 @@ export default function Customers() {
   });
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto font-['Plus_Jakarta_Sans',sans-serif] animate-fade-in pb-16">
+    <div className="space-y-6 max-w-7xl mx-auto px-2 sm:px-4 font-['Plus_Jakarta_Sans',sans-serif] animate-fade-in pb-16">
       {/* Page Title & Actions */}
       <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${isDark ? 'bg-[#0b101e] border-slate-800/90' : 'bg-white border-slate-200 shadow-sm'} border p-5 rounded-2xl shadow-xl transition-colors duration-300`}>
         <div>
@@ -174,15 +174,15 @@ export default function Customers() {
       {/* Customers Table */}
       <div className={`${isDark ? 'bg-[#0b101e] border-slate-800/90' : 'bg-white border-slate-200 shadow-sm'} border rounded-2xl overflow-hidden shadow-xl transition-colors duration-300`}>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-xs min-w-[1100px]">
             <thead className={`${isDark ? 'bg-slate-900/90 text-slate-400 border-slate-800' : 'bg-slate-50 text-slate-600 border-slate-200'} uppercase text-[10px] font-bold tracking-wider border-b`}>
               <tr>
-                <th className="p-4">Tài Khoản & Tên Đơn Vị</th>
-                <th className="p-4">Thông Tin Liên Hệ</th>
-                <th className="p-4">Cấp Vai Trò</th>
-                <th className="p-4">Số Trạm Phụ Trách</th>
-                <th className="p-4">Ngày Tạo</th>
-                <th className="p-4 text-right">Thao Tác</th>
+                <th className="p-4 whitespace-nowrap min-w-[200px]">Tài Khoản & Tên Đơn Vị</th>
+                <th className="p-4 whitespace-nowrap min-w-[180px]">Thông Tin Liên Hệ</th>
+                <th className="p-4 whitespace-nowrap min-w-[160px]">Cấp Vai Trò</th>
+                <th className="p-4 whitespace-nowrap min-w-[220px]">Số Trạm Phụ Trách</th>
+                <th className="p-4 whitespace-nowrap min-w-[120px]">Ngày Tạo</th>
+                <th className="p-4 text-right whitespace-nowrap min-w-[220px]">Thao Tác</th>
               </tr>
             </thead>
             <tbody className={`divide-y ${isDark ? 'divide-slate-800/60 text-slate-300' : 'divide-slate-200 text-slate-700'}`}>
@@ -207,7 +207,7 @@ export default function Customers() {
                       <div className={`font-bold ${isDark ? 'text-slate-200' : 'text-slate-900'} text-sm`}>{c.userName || c.account}</div>
                       <div className="text-[11px] text-cyan-500 font-mono mt-0.5">@{c.account}</div>
                     </td>
-                    <td className="p-4">
+                    <td className="p-4 whitespace-nowrap">
                       <div className={`flex items-center gap-1.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                         <Mail className={`w-3.5 h-3.5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
                         {c.email || 'Chưa liên kết'}
@@ -217,7 +217,7 @@ export default function Customers() {
                         {c.cellphone || 'Chưa liên kết'}
                       </div>
                     </td>
-                    <td className="p-4">
+                    <td className="p-4 whitespace-nowrap">
                       <div className="space-y-1.5">
                         <span
                           className={`px-2.5 py-1 rounded-lg font-bold inline-flex items-center gap-1 text-[11px] ${
@@ -278,11 +278,11 @@ export default function Customers() {
                         <span className="text-slate-400 dark:text-slate-500 italic text-[11px]">Chưa gắn thiết bị (0 Inverter)</span>
                       )}
                     </td>
-                    <td className={`p-4 ${isDark ? 'text-slate-400' : 'text-slate-500'} font-mono text-[11px]`}>
+                    <td className={`p-4 whitespace-nowrap ${isDark ? 'text-slate-400' : 'text-slate-500'} font-mono text-[11px]`}>
                       {c.createdAt ? c.createdAt.slice(0, 10) : '2026-08-30'}
                     </td>
-                    <td className="p-4 text-right">
-                      <div className="flex items-center justify-end gap-2">
+                    <td className="p-4 text-right whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-1.5 flex-nowrap">
                         {/* Nút Cấp / Đổi Mã Kỹ Thuật Viên cho thợ này */}
                         {isMaster && c.userType === 2 && (
                           <button
@@ -291,7 +291,7 @@ export default function Customers() {
                               setIsAssignTechCodeOpen(true);
                             }}
                             title={`Cấp / Đổi Mã Kỹ Thuật Viên cho @${c.account}`}
-                            className={`px-2 py-1 rounded-lg ${isDark ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border-amber-500/30' : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200'} border transition flex items-center gap-1 text-[11px] font-bold cursor-pointer`}
+                            className={`px-2 py-1 rounded-lg ${isDark ? 'bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border-amber-500/30' : 'bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200'} border transition flex items-center gap-1 text-[11px] font-bold cursor-pointer shrink-0`}
                           >
                             <KeyRound className="w-3.5 h-3.5 text-amber-500" />
                             <span>Đổi Mã KTV</span>
@@ -303,10 +303,10 @@ export default function Customers() {
                             onClick={() => handleSyncCloud(c)}
                             disabled={syncingAccounts[c.account]}
                             title={`Quét & Đồng bộ trạm, Inverter từ Cloud Hãng về cho @${c.account}`}
-                            className={`px-2 py-1 rounded-lg ${isDark ? 'bg-slate-800 hover:bg-emerald-500/20 text-slate-300 hover:text-emerald-400 border-slate-700' : 'bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-600 border-slate-200'} border transition cursor-pointer flex items-center gap-1 text-[11px] font-medium`}
+                            className={`px-2 py-1 rounded-lg ${isDark ? 'bg-slate-800 hover:bg-emerald-500/20 text-slate-300 hover:text-emerald-400 border-slate-700' : 'bg-slate-100 hover:bg-emerald-50 text-slate-600 hover:text-emerald-600 border-slate-200'} border transition cursor-pointer flex items-center gap-1 text-[11px] font-medium shrink-0`}
                           >
                             <RefreshCw className={`w-3.5 h-3.5 ${syncingAccounts[c.account] ? 'animate-spin text-emerald-400' : 'text-emerald-500'}`} />
-                            <span className="hidden xl:inline">{syncingAccounts[c.account] ? 'Đang quét...' : 'Đồng bộ Hãng'}</span>
+                            <span>{syncingAccounts[c.account] ? 'Đang quét...' : 'Đồng bộ Hãng'}</span>
                           </button>
                         )}
 
@@ -316,7 +316,7 @@ export default function Customers() {
                             setIsResetPwdOpen(true);
                           }}
                           title="Đặt lại mật khẩu"
-                          className={`p-1.5 rounded-lg ${isDark ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-cyan-400 border-slate-700' : 'bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-cyan-600 border-slate-200'} border transition cursor-pointer`}
+                          className={`p-1.5 rounded-lg ${isDark ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-cyan-400 border-slate-700' : 'bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-cyan-600 border-slate-200'} border transition cursor-pointer shrink-0`}
                         >
                           <KeyRound className="w-3.5 h-3.5" />
                         </button>
@@ -324,7 +324,7 @@ export default function Customers() {
                           <button
                             onClick={() => handleDeleteClick(c)}
                             title="Xóa tài khoản (yêu cầu mật khẩu sungo123)"
-                            className={`p-1.5 rounded-lg ${isDark ? 'bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border-slate-700 hover:border-rose-500/30' : 'bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border-slate-200 hover:border-rose-200'} border transition cursor-pointer`}
+                            className={`p-1.5 rounded-lg ${isDark ? 'bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border-slate-700 hover:border-rose-500/30' : 'bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border-slate-200 hover:border-rose-200'} border transition cursor-pointer shrink-0`}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>

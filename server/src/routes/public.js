@@ -1,5 +1,20 @@
 const express = require('express');
+const sessionToken = require('../utils/sessionToken');
 const router = express.Router();
+
+// Ghi nhận mọi phiên đăng nhập do server cấp (zeno_token_*) vào sổ phiên hợp lệ
+router.use((req, res, next) => {
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    try {
+      if (body && body.success !== false && typeof body.token === 'string' && body.token.startsWith('zeno_token_') && res.statusCode < 400) {
+        liveCloud.registerSession(body.token, body.user?.account);
+      }
+    } catch (e) { /* bỏ qua */ }
+    return origJson(body);
+  };
+  next();
+});
 const crypto = require('crypto');
 const { pool } = require('../db');
 const siseliClient = require('../siseliClient');
@@ -253,7 +268,7 @@ router.post('/register', async (req, res) => {
       console.warn('[Cloud Auto-Login Warn]:', loginErr.message);
     }
 
-    const appToken = `zeno_token_${account}_${Date.now()}`;
+    const appToken = sessionToken.issue(account, 3);
 
     // Ánh xạ token và account vào LiveCloud nếu đăng ký thành công trên Cloud
     if (cloudAccessToken) {

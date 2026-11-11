@@ -395,7 +395,13 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#0d1117] flex flex-col items-center justify-start sm:justify-center p-3 sm:p-6 relative overflow-y-auto font-['Plus_Jakarta_Sans',sans-serif] py-4 sm:py-10">
+    <div 
+      className="min-h-screen w-full bg-[#0d1117] flex flex-col items-center justify-start sm:justify-center p-3 sm:p-6 relative overflow-y-auto font-['Plus_Jakarta_Sans',sans-serif]"
+      style={{
+        paddingTop: 'max(env(safe-area-inset-top, 0px), 1rem)',
+        paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 1rem)'
+      }}
+    >
       {/* Glow Backdrops */}
       <div className="absolute -top-40 -left-40 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
       <div className="absolute -bottom-40 -right-40 w-96 h-96 bg-teal-500/10 rounded-full blur-3xl pointer-events-none"></div>
@@ -410,7 +416,7 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
             ZENO CLOUD
           </div>
           <div className="text-[10px] font-mono text-emerald-400 font-bold tracking-widest mt-0.5">
-            Phiên bản v1.1.8
+            Phiên bản v1.2.0
           </div>
         </div>
 
@@ -468,11 +474,15 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
               )}
 
               <form onSubmit={handleLoginSubmit} className="space-y-3.5">
+                <div className="text-[11px] leading-relaxed text-slate-400 bg-[#1b202b] rounded-xl px-3 py-2">
+                  <b className="text-slate-200">Đại lý</b>: đăng nhập bằng tài khoản & mật khẩu <b className="text-[#00d084]">Sun Wise</b>.<br />
+                  <b className="text-slate-200">Chủ nhà</b>: dùng tài khoản đại lý cấp cho bạn (tên đăng nhập hoặc số điện thoại).
+                </div>
                 <div>
                   <input
                     type="text"
                     required
-                    placeholder="Tên đăng nhập / E-mail"
+                    placeholder="Tài khoản Sun Wise / tài khoản đại lý cấp"
                     value={loginAccount}
                     onChange={(e) => setLoginAccount(e.target.value)}
                     className="w-full px-4 py-3.5 bg-[#242936] rounded-xl text-base sm:text-sm text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-[#00d084] border-0"
@@ -881,7 +891,7 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                   <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wide">Ứng dụng Android (APK)</span>
                 </div>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800/90 text-emerald-400 font-semibold border border-emerald-500/30">v1.1.8 • Siêu nhẹ ~6.5MB</span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800/90 text-emerald-400 font-semibold border border-emerald-500/30">v1.2.0 • Siêu nhẹ ~6.2MB</span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

@@ -1,0 +1,13 @@
+.git
+.DS_Store
+node_modules
+test
+data/sessions.json
+data/.session_secret
+*.log
+*.apk
+*.aab
+*.zip
+public/*.apk
+public/*.aab
+public/store_screenshots

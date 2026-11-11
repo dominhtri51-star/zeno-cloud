@@ -4,8 +4,10 @@ import { Capacitor } from '@capacitor/core';
 export const getBaseURL = () => {
   if (typeof window !== 'undefined') {
     if (
+      // App điện thoại (Capacitor chạy ở https://localhost) và file tĩnh -> gọi Cloud Run.
+      // Trình duyệt mở http://localhost:4000 (server Zeno chạy trên máy) hoặc :5173 (vite, có proxy)
+      // -> gọi /api của CHÍNH server đó, để thử được bản sửa trên máy trước khi deploy.
       Capacitor.isNativePlatform() || 
-      window.location.hostname === 'localhost' || 
       window.location.protocol === 'capacitor:' || 
       window.location.protocol === 'file:'
     ) {
@@ -32,25 +34,48 @@ api.interceptors.request.use((config) => {
   return config;
 }, (error) => Promise.reject(error));
 
+// Coalesce nhiều request bị 401 cùng lúc vào 1 lần gọi /auth/refresh duy nhất (chống stampede)
+let refreshInFlight = null;
+
 // Interceptor xử lý lỗi & tự động làm mới Token 2 tiếng (Auto-Refresh Token)
 api.interceptors.response.use(
   (response) => response.data,
   async (error) => {
     const originalRequest = error.config;
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry && !String(originalRequest.url || '').includes('/auth/login') && !String(originalRequest.url || '').includes('/auth/refresh')) {
       originalRequest._retry = true;
       try {
-        const oldToken = localStorage.getItem('zeno_token');
-        const refreshRes = await axios.post(`${getBaseURL()}/auth/refresh`, { token: oldToken });
-        if (refreshRes.data && refreshRes.data.success && refreshRes.data.token) {
-          const newToken = refreshRes.data.token;
-          localStorage.setItem('zeno_token', newToken);
+        if (!refreshInFlight) {
+          const oldToken = localStorage.getItem('zeno_token');
+          refreshInFlight = axios.post(`${getBaseURL()}/auth/refresh`, { token: oldToken })
+            .then((refreshRes) => {
+              if (refreshRes.data && refreshRes.data.success && refreshRes.data.token) {
+                const newToken = refreshRes.data.token;
+                localStorage.setItem('zeno_token', newToken);
+                return newToken;
+              }
+              return null;
+            })
+            .finally(() => {
+              refreshInFlight = null;
+            });
+        }
+        const newToken = await refreshInFlight;
+        if (newToken) {
           originalRequest.headers['Authorization'] = `Bearer ${newToken}`;
-          console.log('[API Auto-Refresh] Đã tự động làm mới Token 2 tiếng thành công!');
           return api(originalRequest);
         }
       } catch (refreshErr) {
         console.warn('[API Auto-Refresh Error]:', refreshErr.message);
+        // Phiên Zeno không còn hợp lệ (đổi phân quyền, bị đại lý khóa / đổi mật khẩu...) => về màn hình đăng nhập
+        if (refreshErr.response?.status === 401 && !sessionStorage.getItem('zeno_session_reset')) {
+          try {
+            sessionStorage.setItem('zeno_session_reset', '1');
+            localStorage.removeItem('zeno_token');
+            localStorage.removeItem('zeno_user');
+            setTimeout(() => { sessionStorage.removeItem('zeno_session_reset'); window.location.reload(); }, 300);
+          } catch (e) {}
+        }
       }
     }
     const message = error.response?.data?.message || 
@@ -73,6 +98,7 @@ export const authService = {
     account 
   }),
   getHealth: () => api.get('/health'),
+  getApiHealth: () => api.get('/health'),
   changePassword: (data) => api.post('/auth/change-password', data),
   sendRecoveryOtp: (data) => api.post('/auth/send-recovery-otp', data),
   verifyRecoveryOtp: (data) => api.post('/auth/verify-recovery-otp', data),
@@ -140,7 +166,8 @@ export const monitoringService = {
   getAvailableDealers: () => api.get('/stations/dealers-list'),
   getDealersList: () => api.get('/stations/dealers-list'),
   reassignDealer: (data) => api.post('/stations/reassign-dealer', data),
-  deleteDeviceSafe: (data) => api.post('/stations/delete-device', data)
+  deleteDeviceSafe: (data) => api.post('/stations/delete-device', data),
+  startFastReport: (deviceId, stationId = null) => api.post('/stations/fast-report/start', { deviceId, stationId })
 };
 
 export default api;

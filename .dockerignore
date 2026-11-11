@@ -3,6 +3,12 @@
 node_modules
 client/node_modules
 server/node_modules
+server/test
+server/data/sessions.json
+server/data/.session_secret
+_backup_truoc_khi_sua*
+_claude_tmp
+registers_export
 client/android
 client/ios
 backups

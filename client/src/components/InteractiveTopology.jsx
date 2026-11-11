@@ -43,7 +43,8 @@ export default function InteractiveTopology({
   loadCurrent = null,
   temperature = null,
   tempF = null,
-  todayPvEnergy = '0.00',
+  todayPvEnergy = '--',
+  isOnline = false,
   className = ''
 }) {
   const { isDark } = useTheme();
@@ -90,8 +91,8 @@ export default function InteractiveTopology({
       {/* 1. Nhiệt độ máy dạng viên thuốc phát sáng ở đỉnh */}
       <div className="flex justify-center mb-1 relative z-20">
         <div className={`inline-flex items-center space-x-2 px-3.5 py-1 rounded-full ${isDark ? 'bg-[#111827]/90 border-slate-700/80 text-slate-200' : 'bg-slate-100/95 border-slate-300 text-slate-800'} border text-[11px] sm:text-xs font-semibold shadow-md backdrop-blur-md`}>
-          <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
-          <span className={`font-mono ${isDark ? 'text-amber-300' : 'text-amber-600'} font-bold`}>{has(temperature) ? `${f(temperature)}°C (${f(tempF)}°F)` : '35.5°C (95.9°F)'}</span>
+          <span className={`w-2.5 h-2.5 rounded-full ${isOnline ? 'bg-amber-400 animate-pulse' : 'bg-slate-500'}`}></span>
+          <span className={`font-mono ${isDark ? 'text-amber-300' : 'text-amber-600'} font-bold`}>{has(temperature) ? `${f(temperature)}°C (${f(tempF)}°F)` : '--°C (--°F)'}</span>
         </div>
       </div>
 
@@ -242,7 +243,8 @@ export default function InteractiveTopology({
           <InverterUnit
             batteryVoltage={batteryVoltage}
             gridVoltage={gridVoltage}
-            state="RUNNING"
+            isOnline={Boolean(isOnline)}
+            state={isOnline ? 'RUNNING' : 'STANDBY'}
           />
         </div>
 
@@ -378,7 +380,7 @@ export default function InteractiveTopology({
                   <div>
                     <span className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>TỔNG CÔNG SUẤT PV</span>
                     <span className="text-2xl sm:text-3xl font-black font-mono text-amber-500 block mt-0.5">{f(pvPower, 0)} W</span>
-                    <span className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'} font-mono`}>~ {(pvPower / 1000).toFixed(2)} kW tức thời</span>
+                    <span className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'} font-mono`}>~ {has(pvPower) ? (Number(pvPower) / 1000).toFixed(2) : '--'} kW tức thời</span>
                   </div>
                   <div className="text-right">
                     <span className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>SẢN LƯỢNG HÔM NAY</span>
@@ -596,7 +598,7 @@ export default function InteractiveTopology({
                   </div>
                   <div className={`p-3 rounded-2xl ${isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-50 border-slate-200'} border`}>
                     <span className={`text-[10px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'} block uppercase`}>TẦN SỐ EPS</span>
-                    <span className={`text-base sm:text-lg font-black font-mono text-amber-400 mt-0.5 block`}>50.0 Hz</span>
+                    <span className={`text-base sm:text-lg font-black font-mono text-amber-400 mt-0.5 block`}>{has(gridFreq) ? `${f(gridFreq, 1)} Hz` : (isOnline ? '50.0 Hz' : '-- Hz')}</span>
                   </div>
                   <div className={`p-3 rounded-2xl ${isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-50 border-slate-200'} border`}>
                     <span className={`text-[10px] font-bold ${isDark ? 'text-slate-400' : 'text-slate-500'} block uppercase`}>DÒNG TẢI</span>

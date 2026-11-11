@@ -145,11 +145,11 @@ export default function ReassignDealerModal({ isOpen, station, device, onClose, 
           }`}>
             <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>Đại lý phụ trách hiện tại:</span>
             <span className={`font-bold font-mono px-2 py-0.5 rounded border ${
-              currentDealer 
+              (currentDealer && currentDealer !== 'none') 
                 ? isDark ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20' : 'bg-cyan-50 text-cyan-700 border-cyan-200'
                 : isDark ? 'bg-slate-800 text-slate-400 border-slate-700' : 'bg-slate-100 text-slate-600 border-slate-300'
             }`}>
-              {currentDealer ? `@${currentDealer}` : '👑 Tổng quản lý trực tiếp'}
+              {(currentDealer && currentDealer !== 'none') ? `@${currentDealer}` : 'Chưa gán đại lý'}
             </span>
           </div>
 
@@ -168,7 +168,7 @@ export default function ReassignDealerModal({ isOpen, station, device, onClose, 
                   : 'bg-white border-slate-300 text-slate-900 focus:border-cyan-500'
               }`}
             >
-              <option value="none">-- 👑 Không gán đại lý (Tổng sungo.vn tự quản lý trực tiếp) --</option>
+              <option value="none">-- Không gán đại lý (Mặc định) --</option>
               {dealers.map((d) => (
                 <option key={d.account} value={d.account}>
                   🏢 {d.userName} (@{d.account}) {d.company ? `- ${d.company}` : ''}

@@ -25,6 +25,7 @@ EXPOSE 8080
 
 ENV PORT=8080
 ENV NODE_ENV=production
+ENV TZ=Asia/Ho_Chi_Minh
 
 WORKDIR /app/server
 CMD ["node", "src/server.js"]

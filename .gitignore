@@ -10,3 +10,10 @@ server/node_modules/
 *.apk
 *.aab
 .kotlin/
+
+# Phiên đăng nhập & khóa bí mật — KHÔNG đưa lên git
+server/data/sessions.json
+server/data/.session_secret
+server/data/device_configs.json
+_backup_truoc_khi_sua*/
+registers_export/

@@ -24,17 +24,31 @@ const poolConfig = connectionString
       idleTimeoutMillis: 30000
     };
 
-const pool = new Pool(poolConfig);
+const isDbEnabled = Boolean(connectionString || process.env.DB_HOST);
 
-pool.on('connect', (client) => {
-  client.query('CREATE SCHEMA IF NOT EXISTS zeno; SET search_path TO zeno, public;').catch(() => {});
-});
+const pool = isDbEnabled
+  ? new Pool(poolConfig)
+  : {
+      query: async () => ({ rows: [] }),
+      connect: async () => { throw new Error('Database disabled (Standalone Mode)'); },
+      on: () => {}
+    };
+
+if (isDbEnabled) {
+  pool.on('connect', (client) => {
+    client.query('CREATE SCHEMA IF NOT EXISTS zeno; SET search_path TO zeno, public;').catch(() => {});
+  });
+}
 
 // Auto-run schema initialization & seed initial data
 async function initDatabase() {
+  if (!isDbEnabled) {
+    console.log('🚀 [Zeno Standalone] Chạy chế độ In-Memory & Persistent Storage độc lập (0đ chi phí database ngoài).');
+    return;
+  }
   try {
     const client = await pool.connect();
-    const dbTarget = connectionString ? 'Cloud PostgreSQL (Render)' : 'Local PostgreSQL';
+    const dbTarget = connectionString ? 'Cloud PostgreSQL' : 'Local PostgreSQL';
     console.log(`✅ Đã kết nối thành công tới ${dbTarget}!`);
 
     const schemaPath = path.join(__dirname, 'schema.sql');

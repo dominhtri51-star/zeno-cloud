@@ -9,10 +9,12 @@ import { SCREENS, TOU_ROWS, LITHIUM_CAN_PYLON } from './inverterSettingsSpec';
  * Ghi: từng ô hoặc từng nhóm bằng nút "cài", gửi đúng mã (RAW) qua /stations/config/batch-write.
  */
 export default function InverterSettingsModal({ station, isOpen, onClose, readOnly = false }) {
-  const initialDeviceId = station?.devices?.[0]?.deviceId || station?.deviceId || '';
+  const stationDevices = Array.isArray(station?.devices) ? station.devices.filter(d => d?.deviceId) : [];
+  const initialDeviceId = stationDevices[0]?.deviceId || station?.deviceId || '';
   const [resolvedDeviceId, setResolvedDeviceId] = useState(initialDeviceId);
-  const deviceId = resolvedDeviceId || station?.devices?.[0]?.deviceId || station?.deviceId || '';
-  const deviceName = station?.devices?.[0]?.deviceName || station?.stationName || '';
+  const deviceId = resolvedDeviceId || stationDevices[0]?.deviceId || station?.deviceId || '';
+  const activeDevObj = stationDevices.find(d => String(d.deviceId) === String(deviceId)) || station?.devices?.[0] || null;
+  const deviceName = activeDevObj?.deviceName || station?.stationName || '';
 
   useEffect(() => {
     const id = station?.devices?.[0]?.deviceId || station?.deviceId;
@@ -20,7 +22,7 @@ export default function InverterSettingsModal({ station, isOpen, onClose, readOn
       setResolvedDeviceId(id);
     } else if (isOpen) {
       api.get('/stations').then(res => {
-        const list = Array.isArray(res) ? res : (res?.data || []);
+        const list = Array.isArray(res) ? res : (res?.stations || res?.data?.stations || res?.data || []);
         const match = (station?.stationId ? list.find(s => String(s.stationId) === String(station.stationId)) : null) || list[0];
         const dId = match?.devices?.[0]?.deviceId || match?.deviceId;
         if (dId) setResolvedDeviceId(dId);
@@ -74,7 +76,7 @@ export default function InverterSettingsModal({ station, isOpen, onClose, readOn
   async function refreshFromDevice() {
     setRefreshing(true);
     try {
-      const r = await api.post('/stations/config/refresh', { deviceId });
+      const r = await api.post('/stations/config/refresh', { deviceId, stationId: station?.stationId || null });
       if (r?.success && r.map) {
         setValues(prev => {
           const next = { ...prev };
@@ -586,7 +588,22 @@ export default function InverterSettingsModal({ station, isOpen, onClose, readOn
         {/* thanh thông tin */}
         <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-800">
           <div className="flex-1 min-w-0">
-            <div className="text-white font-bold truncate">Cài đặt biến tần {deviceName && `· ${deviceName}`}</div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="text-white font-bold truncate">Cài đặt biến tần {deviceName && `· ${deviceName}`}</div>
+              {stationDevices.length > 1 && (
+                <select
+                  value={deviceId}
+                  onChange={e => setResolvedDeviceId(e.target.value)}
+                  className="bg-slate-800 border border-slate-700 text-cyan-300 text-xs font-mono rounded-lg px-2 py-1 outline-none"
+                >
+                  {stationDevices.map((d, idx) => (
+                    <option key={d.deviceId || idx} value={d.deviceId}>
+                      {d.deviceName || `Inverter #${idx + 1}`}{d.serialNumber ? ` (${d.serialNumber})` : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
             <div className="text-[11px] text-slate-400 truncate">
               {source.kind === 'fresh' ? 'Giá trị vừa đọc mới từ máy' : 'Giá trị từ bộ nhớ Cloud — có thể cũ, bấm "Đọc mới" để lấy từ máy'}
               {readOnly && ' · Chỉ xem'}

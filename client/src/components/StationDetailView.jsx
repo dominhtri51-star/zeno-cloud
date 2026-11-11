@@ -93,7 +93,7 @@ export default function StationDetailView({ station, onBack }) {
 
   useEffect(() => {
     fetchLiveFlow();
-    const interval = setInterval(fetchLiveFlow, 1000);
+    const interval = setInterval(fetchLiveFlow, 5000); // 5 giây / lần cập nhật từ máy chủ hãng
     return () => clearInterval(interval);
   }, [station]);
 
@@ -102,14 +102,15 @@ export default function StationDetailView({ station, onBack }) {
       const res = await api.get(`/stations/energy/flow?stationId=${station?.stationId || station?.id || '454586755050340353'}`);
       const d = res?.data || res;
       if (d) {
-        if (d.deviceName) {
+        if (d.deviceName || d.isOnline !== undefined) {
           setDeviceInfo(prev => ({
             ...prev,
             deviceName: d.deviceName || prev.deviceName,
             serialNumber: d.serialNumber || prev.serialNumber,
             dtuCode: d.dtuCode || prev.dtuCode,
             stationName: d.stationName || prev.stationName,
-            stationId: d.stationId || prev.stationId
+            stationId: d.stationId || prev.stationId,
+            isOnline: d.isOnline !== false
           }));
         }
 
@@ -203,13 +204,20 @@ export default function StationDetailView({ station, onBack }) {
           {/* Top Bar inside Shell */}
           <div className="flex items-center justify-between pb-3 border-b border-slate-800/60 text-xs">
             <div className="flex items-center space-x-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${deviceInfo.isOnline !== false ? 'bg-emerald-400 animate-ping' : 'bg-rose-500'}`}></span>
               <h2 className="text-sm sm:text-base font-black text-slate-100 font-mono tracking-wide">
                 SN: {deviceInfo.serialNumber}
               </h2>
+              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                deviceInfo.isOnline !== false ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+              }`}>
+                {deviceInfo.isOnline !== false ? 'ONLINE' : 'OFFLINE'}
+              </span>
             </div>
 
             <div className="text-xs text-slate-400 font-semibold flex items-center gap-1.5 font-mono">
+              <span className="text-emerald-400 font-mono text-[10px]">5s/lần</span>
+              <span>•</span>
               <span>DTU: {deviceInfo.dtuCode}</span>
             </div>
           </div>

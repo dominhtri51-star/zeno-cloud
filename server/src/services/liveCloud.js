@@ -316,21 +316,54 @@ class LiveCloudService {
     // 1. Phiên có chữ ký HMAC (không phụ thuộc file sessions.json => không mất khi Cloud Run khởi động lại)
     const signed = sessionToken.verify(token);
     if (signed) {
-      const eu = deviceOwnership.getEndUser(signed.account);
+      const cleanSignedAcc = String(signed.account || '').toLowerCase();
+      if (deviceOwnership.isUserDeleted(cleanSignedAcc)) return null;
+      const eu = deviceOwnership.getEndUser(cleanSignedAcc);
       if (signed.userType === 3) {
         // Phiên người dùng cuối: tài khoản phải còn tồn tại, không bị khóa, và không đổi mật khẩu sau khi cấp phiên
-        if (!eu || eu.account !== String(signed.account).toLowerCase() || eu.disabled) return null;
+        if (!eu || eu.account !== cleanSignedAcc || eu.disabled) return null;
         if (eu.passwordChangedAt && Date.parse(eu.passwordChangedAt) > signed.issuedAt) return null;
-      } else if (eu && eu.account === String(signed.account).toLowerCase()) {
-        return null; // tên trùng người dùng cuối nhưng phiên mang vai trò khác => giả mạo
+      } else {
+        if (eu && eu.account === cleanSignedAcc) {
+          return null; // tên trùng người dùng cuối nhưng phiên mang vai trò khác => giả mạo
+        }
+        const storedU = deviceOwnership.data?.users?.[cleanSignedAcc];
+        if (storedU?.passwordChangedAt && Date.parse(storedU.passwordChangedAt) > signed.issuedAt) {
+          return null;
+        }
       }
       return { account: signed.account, userType: signed.userType, issuedAt: signed.issuedAt, signed: true };
     }
     // 2. Phiên cũ (không chữ ký) chỉ hợp lệ nếu chính server đã ghi vào sổ phiên
     const sess = this.issuedSessions?.[String(token || '')];
     if (!sess) return null;
+    if (deviceOwnership.isUserDeleted(sess.account)) return null;
     if (Date.now() - sess.issuedAt > maxAgeMs) return null;
     return sess;
+  }
+
+  revokeAccountSessions(account) {
+    const acc = String(account || '').trim().toLowerCase();
+    if (!acc) return;
+    if (this.issuedSessions) {
+      for (const [tok, info] of Object.entries(this.issuedSessions)) {
+        if (String(info?.account || '').toLowerCase() === acc) {
+          delete this.issuedSessions[tok];
+        }
+      }
+    }
+    for (const [k, v] of Object.entries(this.tokenToAccount || {})) {
+      if (k.toLowerCase() === acc || String(v || '').toLowerCase() === acc) {
+        delete this.tokenToAccount[k];
+        delete this.userCloudTokens[k];
+      }
+    }
+    delete this.userCloudTokens[acc];
+    delete this.userTokensExpires[acc];
+    delete this.refreshTokens[acc];
+    if (this.userCloudUserIds) delete this.userCloudUserIds[acc];
+    this.invalidateStationsCache(acc);
+    this.saveSessions();
   }
 
   setUserCloudToken(account, cloudToken) {

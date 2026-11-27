@@ -9,6 +9,7 @@ import {
   Info, Scan, ChevronDown, QrCode, Download
 } from 'lucide-react';
 import DownloadAppModal from '../components/DownloadAppModal';
+import { canShowAndroidApkPromo } from '../utils/platform';
 
 // Tiện ích mã hóa & giải mã an toàn cho mật khẩu lưu trữ trong LocalStorage
 const encodePass = (pass) => {
@@ -29,7 +30,7 @@ const decodePass = (encoded) => {
 
 export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
   const { login, register, loading } = useAuth();
-  const isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
+  const showApkPromo = canShowAndroidApkPromo();
 
   // Đảm bảo nền của body & html luôn là màu tối đồng bộ trên cả mobile và desktop
   useEffect(() => {
@@ -881,8 +882,8 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
           )}
         </div>
 
-        {/* APK & App Store Download Section (Chỉ hiển thị trên trình duyệt Web, TỰ ĐỘNG ẨN HOÀN TOÀN khi đang chạy trong App Native) */}
-        {!isNative && (
+        {/* APK & App Store Download Section (Chỉ hiển thị trên trình duyệt Web Android / PC, TỰ ĐỘNG ẨN trên App Native & thiết bị iOS) */}
+        {showApkPromo && (
           <div className="mt-4 px-5 sm:px-6 pb-2 space-y-2.5">
             {/* Direct APK Download Card (Nổi bật cho khách tải file cài đặt) */}
             <div className="p-3 rounded-2xl bg-gradient-to-r from-emerald-950/60 via-slate-900 to-cyan-950/40 border border-emerald-500/40 shadow-xl shadow-emerald-500/10">

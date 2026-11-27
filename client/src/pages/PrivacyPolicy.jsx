@@ -1,7 +1,12 @@
-import React from 'react';
-import { Shield, Lock, Eye, Smartphone, HardDrive, Mail, ArrowLeft } from 'lucide-react';
+import React, { useState } from 'react';
+import { Shield, Lock, Smartphone, HardDrive, Mail, ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react';
+import { authService } from '../services/api';
 
 export default function PrivacyPolicy({ onBack }) {
+  const [identifier, setIdentifier] = useState('');
+  const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState({ type: '', text: '' });
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-100 font-['Plus_Jakarta_Sans',sans-serif] py-10 px-4 sm:px-6 max-w-4xl mx-auto">
       
@@ -13,7 +18,7 @@ export default function PrivacyPolicy({ onBack }) {
           </div>
           <div>
             <h1 className="text-xl sm:text-2xl font-black text-white">Chính Sách Quyền Riêng Tư (Privacy Policy)</h1>
-            <p className="text-xs text-slate-400 mt-0.5">Ứng Dụng Zeno Solar • Cập nhật lần cuối: 03/09/2026</p>
+            <p className="text-xs text-slate-400 mt-0.5">Ứng Dụng Zeno Solar • Phiên bản áp dụng: v1.2.0</p>
           </div>
         </div>
 
@@ -55,9 +60,9 @@ export default function PrivacyPolicy({ onBack }) {
               </p>
             </div>
             <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800">
-              <strong className="text-white block mb-1">📷 Quyền Camera (CAMERA):</strong>
+              <strong className="text-white block mb-1">📷 Quyền Camera & Thư viện ảnh:</strong>
               <p className="text-xs text-slate-400">
-                Chỉ được kích hoạt khi người dùng chọn tính năng quét mã QR / mã vạch trên thân Inverter hoặc Datalogger để tự động điền Mã DTU / Số Serial Number (SN). Ứng dụng không chụp ảnh cá nhân hay lưu trữ hình ảnh riêng tư.
+                Chỉ được kích hoạt khi người dùng chủ động quét mã QR / mã vạch trên thân Inverter, bộ Datalogger để điền số Serial Number (SN) hoặc khi chọn ảnh đại diện hồ sơ tài khoản. Ứng dụng không tự ý thu thập hình ảnh riêng tư.
               </p>
             </div>
           </div>
@@ -81,57 +86,73 @@ export default function PrivacyPolicy({ onBack }) {
             <Lock className="w-4 h-4" /> 4. Quyền Yêu Cầu Xóa Tài Khoản & Dữ Liệu (Account Deletion Request)
           </h2>
           <p className="mb-3">
-            Theo quy định bảo mật của Google Play & Apple, người dùng có toàn quyền yêu cầu xóa vĩnh viễn tài khoản và toàn bộ dữ liệu lịch sử Inverter/Trạm khỏi máy chủ bất kỳ lúc nào:
+            Người dùng đang đăng nhập có thể <strong>xóa vĩnh viễn tài khoản ngay lập tức</strong> bên trong ứng dụng tại mục <strong>Cài Đặt &rarr; Hồ Sơ Tài Khoản &rarr; Xóa Tài Khoản Vĩnh Viễn</strong>. Trường hợp quên mật khẩu hoặc không còn giữ thiết bị, bạn cũng có thể gửi yêu cầu xóa trực tuyến tại đây:
           </p>
 
           {/* Form Gửi Yêu Cầu Xóa Trực Tuyến */}
           <div className="bg-slate-950/80 p-4 rounded-xl border border-rose-500/30 space-y-3">
             <h3 className="text-xs font-bold text-rose-300">Gửi Yêu Cầu Xóa Tài Khoản Trực Tuyến:</h3>
+            {feedback.text && (
+              <div className={`p-3 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                feedback.type === 'success'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+              }`}>
+                {feedback.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+                <span>{feedback.text}</span>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
                 type="text"
-                id="delete-account-input"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
                 placeholder="Nhập Tên tài khoản hoặc Email cần xóa..."
                 className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-rose-500"
               />
               <input
                 type="text"
-                id="delete-reason-input"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
                 placeholder="Lý do xóa (không bắt buộc)..."
                 className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-rose-500"
               />
             </div>
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex items-center justify-between pt-1 gap-3 flex-wrap">
               <p className="text-[11px] text-slate-400">
-                * Dữ liệu sẽ được xử lý và xóa vĩnh viễn trong vòng 24 - 48 giờ.
+                * Hoặc xóa tức thì ngay trong mục Cài Đặt của ứng dụng khi đang đăng nhập.
               </p>
               <button
                 type="button"
+                disabled={submitting}
                 onClick={async () => {
-                  const input = document.getElementById('delete-account-input');
-                  const reasonInput = document.getElementById('delete-reason-input');
-                  const val = input ? input.value.trim() : '';
+                  const val = identifier.trim();
                   if (!val) {
-                    alert('Vui lòng nhập Tên tài khoản hoặc Email cần yêu cầu xóa!');
+                    setFeedback({ type: 'error', text: 'Vui lòng nhập Tên tài khoản hoặc Email cần yêu cầu xóa!' });
                     return;
                   }
+                  setSubmitting(true);
+                  setFeedback({ type: '', text: '' });
                   try {
-                    const res = await fetch('/api/public/request-delete-account', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ identifier: val, reason: reasonInput ? reasonInput.value : '' })
+                    const data = await authService.requestPublicDeleteAccount({ identifier: val, reason: reason.trim() });
+                    setFeedback({
+                      type: 'success',
+                      text: data?.message || 'Yêu cầu xóa tài khoản đã được gửi thành công!'
                     });
-                    const data = await res.json();
-                    alert(data.message || 'Yêu cầu xóa tài khoản đã được gửi thành công!');
-                    if (input) input.value = '';
-                    if (reasonInput) reasonInput.value = '';
+                    setIdentifier('');
+                    setReason('');
                   } catch (e) {
-                    alert('Đã tiếp nhận yêu cầu xóa tài khoản cho [' + val + ']. Ban quản trị sẽ xử lý trong 24h.');
+                    setFeedback({
+                      type: 'error',
+                      text: e.message || 'Không thể gửi yêu cầu lúc này. Vui lòng thử lại sau.'
+                    });
+                  } finally {
+                    setSubmitting(false);
                   }
                 }}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs rounded-lg transition shadow-lg shadow-rose-600/20 cursor-pointer"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs rounded-lg transition shadow-lg shadow-rose-600/20 disabled:opacity-50 cursor-pointer"
               >
-                Gửi Yêu Cầu Xóa
+                {submitting ? 'Đang gửi...' : 'Gửi Yêu Cầu Xóa'}
               </button>
             </div>
           </div>
@@ -145,7 +166,7 @@ export default function PrivacyPolicy({ onBack }) {
           <p className="text-xs text-slate-300 space-y-1">
             <span className="block"><strong>Đơn vị:</strong> SUNGO SOLAR VIỆT NAM (Zeno Solar Energy Tech)</span>
             <span className="block"><strong>Email hỗ trợ:</strong> admin@sungo.vn / support@sungo.vn</span>
-            <span className="block"><strong>Website chính thức:</strong> <a href="https://zeno-cloud.onrender.com" className="text-cyan-400 underline" target="_blank" rel="noreferrer">https://zeno-cloud.onrender.com</a></span>
+            <span className="block"><strong>Cổng dịch vụ chính thức:</strong> <a href="https://zeno-solar-718053420093.asia-southeast1.run.app" className="text-cyan-400 underline" target="_blank" rel="noreferrer">https://zeno-solar-718053420093.asia-southeast1.run.app</a></span>
           </p>
         </section>
 

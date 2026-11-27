@@ -22,7 +22,7 @@ function MainApp() {
   const { isDark } = useTheme();
   const [currentPage, setCurrentPage] = useState(() => {
     if (typeof window !== 'undefined') {
-      if (window.location.pathname === '/privacy' || window.location.hash.includes('privacy')) {
+      if (window.location.pathname.startsWith('/privacy') || window.location.hash.includes('privacy')) {
         return 'privacy';
       }
       if (window.location.pathname === '/download' || window.location.hash.includes('download')) {
@@ -111,12 +111,14 @@ function MainApp() {
     );
   }
 
-  // If user opens the public privacy policy page directly
+  // If user opens the public privacy policy page directly or from Settings
   if (currentPage === 'privacy') {
     return (
       <PrivacyPolicy onBack={() => {
-        if (typeof window !== 'undefined') window.history.pushState({}, '', '/');
-        setCurrentPage(isAuthenticated ? 'stations' : 'login');
+        if (typeof window !== 'undefined' && window.location.pathname.startsWith('/privacy')) {
+          window.history.pushState({}, '', '/');
+        }
+        setCurrentPage(isAuthenticated ? 'settings' : 'login');
       }} />
     );
   }
@@ -164,7 +166,7 @@ function MainApp() {
           {currentPage === 'customers' && userType <= 2 && <Customers />}
           {currentPage === 'end-users' && userType <= 2 && <EndUsers presetStationId={endUsersPreset} />}
           {currentPage === 'alarms' && <Alarms />}
-          {currentPage === 'settings' && <Settings />}
+          {currentPage === 'settings' && <Settings onNavigate={handleNavigate} />}
         </main>
       </div>
 

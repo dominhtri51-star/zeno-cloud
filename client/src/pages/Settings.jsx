@@ -2,13 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { 
   Lock, KeyRound, User, Shield, Server, Globe, Clock, 
   CheckCircle2, AlertCircle, RefreshCw, Cpu, Zap, Building, 
-  ShieldCheck, Smartphone, Mail, Info, Palette, Sun, Moon, Sparkles, Check, LogOut
+  ShieldCheck, Smartphone, Mail, Info, Palette, Sun, Moon, Sparkles, Check, LogOut, Trash2, FileText
 } from 'lucide-react';
 import { authService } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 
-export default function Settings() {
+export default function Settings({ onNavigate }) {
   const { user, logout } = useAuth();
   const { theme, setTheme, isDark } = useTheme();
   const userType = user?.userType || 1;
@@ -27,6 +27,12 @@ export default function Settings() {
   const [health, setHealth] = useState(null);
   const [loadingHealth, setLoadingHealth] = useState(false);
   const [pingLatency, setPingLatency] = useState(null);
+
+  // 3. State Tự Xóa Tài Khoản (Apple App Store Guideline 5.1.1(v))
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteLoading, setDeleteLoading] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
     if (userType === 1) {
@@ -52,6 +58,11 @@ export default function Settings() {
         currentPassword,
         newPassword
       });
+      if (res?.token) {
+        try {
+          localStorage.setItem('zeno_token', res.token);
+        } catch (e) {}
+      }
       setPassMsg({
         type: 'success',
         text: res.message || 'Đổi mật khẩu tài khoản thành công! Mật khẩu mới đã có hiệu lực.'
@@ -458,8 +469,23 @@ export default function Settings() {
             </p>
           </div>
 
-          {/* Nút Đăng Xuất Tài Khoản */}
-          <div className="pt-2">
+          {/* Nút Xem Chính Sách Quyền Riêng Tư & Đăng Xuất Tài Khoản */}
+          <div className="pt-2 space-y-3">
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('privacy')}
+                className={`w-full py-3 px-4 rounded-xl border font-bold text-xs transition flex items-center justify-center gap-2 cursor-pointer shadow-sm ${
+                  isDark
+                    ? 'bg-slate-900 hover:bg-slate-800 text-cyan-400 border-slate-700'
+                    : 'bg-slate-50 hover:bg-slate-100 text-cyan-700 border-slate-200'
+                }`}
+              >
+                <FileText className="w-4 h-4" />
+                <span>Chính Sách Quyền Riêng Tư & Bảo Mật Dữ Liệu</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={logout}
@@ -469,6 +495,105 @@ export default function Settings() {
               <span>Đăng Xuất Khỏi Thiết Bị Này</span>
             </button>
           </div>
+
+          {/* Khu vực Xóa Tài Khoản Vĩnh Viễn (Chuẩn Apple App Store Guideline 5.1.1(v) — Ẩn với Master) */}
+          {Number(userType) !== 1 && (
+            <div className={`mt-4 pt-5 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'} space-y-3`}>
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div>
+                  <h4 className="text-xs font-bold text-rose-400 flex items-center gap-1.5">
+                    <Trash2 className="w-4 h-4" />
+                    <span>Quản Lý & Xóa Tài Khoản Vĩnh Viễn</span>
+                  </h4>
+                  <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-500'} mt-1`}>
+                    Xóa vĩnh viễn tài khoản đăng nhập của bạn khỏi hệ thống Zeno Solar và đăng xuất ngay lập tức trên mọi thiết bị.
+                  </p>
+                </div>
+
+                {!showDeleteConfirm && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteError('');
+                      setDeletePassword('');
+                      setShowDeleteConfirm(true);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border border-rose-500/40 text-xs font-bold transition cursor-pointer"
+                  >
+                    Xóa Tài Khoản...
+                  </button>
+                )}
+              </div>
+
+              {showDeleteConfirm && (
+                <div className="p-4 rounded-2xl bg-rose-950/30 border border-rose-500/40 space-y-3">
+                  <p className="text-xs text-rose-200 font-semibold leading-relaxed">
+                    Cảnh báo: Thao tác này không thể hoàn tác. Tài khoản <span className="font-mono font-bold text-white">{user?.account}</span> sẽ bị xóa vĩnh viễn. Vui lòng nhập mật khẩu hiện tại để xác nhận:
+                  </p>
+
+                  {deleteError && (
+                    <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{deleteError}</span>
+                    </div>
+                  )}
+
+                  <input
+                    type="password"
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    placeholder="Nhập mật khẩu hiện tại của bạn..."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-rose-500/40 text-white text-xs focus:outline-none focus:border-rose-400"
+                  />
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={deleteLoading}
+                      onClick={() => {
+                        setShowDeleteConfirm(false);
+                        setDeletePassword('');
+                        setDeleteError('');
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition cursor-pointer"
+                    >
+                      Hủy bỏ
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deleteLoading}
+                      onClick={async () => {
+                        if (!deletePassword.trim()) {
+                          setDeleteError('Vui lòng nhập mật khẩu hiện tại để xác nhận xóa tài khoản.');
+                          return;
+                        }
+                        setDeleteLoading(true);
+                        setDeleteError('');
+                        try {
+                          await authService.deleteMyAccount({ password: deletePassword.trim() });
+                          try {
+                            localStorage.removeItem('zeno_token');
+                            localStorage.removeItem('zeno_user');
+                            localStorage.removeItem('zeno_saved_password');
+                            localStorage.removeItem('zeno_saved_account');
+                          } catch (_) {}
+                          logout();
+                        } catch (err) {
+                          setDeleteError(err.message || 'Mật khẩu xác nhận không đúng hoặc không thể xóa tài khoản.');
+                        } finally {
+                          setDeleteLoading(false);
+                        }
+                      }}
+                      className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black transition shadow-lg shadow-rose-600/25 disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{deleteLoading ? 'Đang xóa vĩnh viễn...' : 'Xác Nhận Xóa Vĩnh Viễn'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

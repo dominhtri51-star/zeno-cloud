@@ -109,7 +109,9 @@ export const authService = {
   deleteTechnicianCode: (code) => api.delete(`/auth/technician-codes/${code}`),
   sendCloudOtp: (data) => api.post('/auth/send-cloud-otp', data),
   registerSunwise: (data) => api.post('/auth/register-sunwise', data),
-  updatePhone: (data) => api.post('/auth/update-phone', data)
+  updatePhone: (data) => api.post('/auth/update-phone', data),
+  deleteMyAccount: (data) => api.post('/auth/delete-account', data),
+  requestPublicDeleteAccount: (data) => api.post('/public/request-delete-account', data)
 };
 
 export const customerService = {

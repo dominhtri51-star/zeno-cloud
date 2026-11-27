@@ -264,3 +264,46 @@ test('Dữ liệu cũ: máy bị gán nhầm "tuan_solar" được gỡ khi đ�
   assert.equal(data.devices.X.installer, '');
   assert.equal(data.shares.length, 0);
 });
+
+test('Đổi mật khẩu của chính mình (/api/auth/change-password): kiểm tra mật khẩu cũ & hủy phiên cũ', async () => {
+  const login1 = await call('POST', '/api/auth/login', null, { account: 'khach_dtu', password: '123456' });
+  assert.equal(login1.status, 200);
+  const oldTok = login1.body.token;
+
+  const wrongOld = await call('POST', '/api/auth/change-password', oldTok, { currentPassword: 'sai-mat-khau', newPassword: '654321' });
+  assert.equal(wrongOld.status, 400);
+
+  await new Promise(r => setTimeout(r, 15));
+  const okChange = await call('POST', '/api/auth/change-password', oldTok, { currentPassword: '123456', newPassword: '654321' });
+  assert.equal(okChange.status, 200);
+  assert.ok(okChange.body.token, 'cấp lại token mới sau khi đổi mật khẩu');
+
+  assert.equal((await call('GET', '/api/stations', oldTok)).status, 401, 'phiên cũ bị vô hiệu hóa ngay');
+  assert.equal((await call('GET', '/api/stations', okChange.body.token)).status, 200, 'phiên mới hoạt động bình thường');
+});
+
+test('Tự xóa tài khoản chuẩn Apple 5.1.1(v): khóa bảo vệ Master (403), sai mật khẩu bị chặn (401), xóa đúng => hủy phiên tức thì & giữ nguyên trạm đại lý', async () => {
+  const masterTok = sessionToken.issue('sungo.vn', 1);
+  const masterDel = await call('POST', '/api/auth/delete-account', masterTok, { password: process.env.ZENO_MASTER_PASSWORD || 'sungo@100%' });
+  assert.equal(masterDel.status, 403, 'tài khoản Tổng không bao giờ bị tự xóa');
+
+  const loginEu = await call('POST', '/api/auth/login', null, { account: 'khach_dtu', password: '654321' });
+  assert.equal(loginEu.status, 200);
+  const euTok = loginEu.body.token;
+
+  const badPass = await call('POST', '/api/auth/delete-account', euTok, { password: '111111' });
+  assert.equal(badPass.status, 401, 'sai mật khẩu xác nhận => không xóa');
+  assert.ok(own.getEndUser('khach_dtu'), 'tài khoản vẫn còn nguyên');
+
+  const okDel = await call('POST', '/api/auth/delete-account', euTok, { password: '654321' });
+  assert.equal(okDel.status, 200);
+  assert.equal(own.getEndUser('khach_dtu'), null, 'đã xóa khỏi danh sách người dùng cuối');
+
+  assert.equal((await call('GET', '/api/stations', euTok)).status, 401, 'token cũ bị chặn 401 tức thì');
+  assert.notEqual((await call('POST', '/api/auth/login', null, { account: 'khach_dtu', password: '654321' })).status, 200, 'không đăng nhập lại được');
+
+  // Trạm vật lý DTU của đại lý daily1 vẫn phải còn nguyên vẹn
+  const devAfter = own.findClaimedDevice(NEW_DTU);
+  assert.ok(devAfter, 'thiết bị vật lý trên tài khoản đại lý không bị xóa mất');
+  assert.equal(devAfter.installer, 'daily1');
+});

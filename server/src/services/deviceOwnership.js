@@ -395,6 +395,58 @@ class DeviceOwnershipService {
     return true;
   }
 
+  /**
+   * Tự xóa tài khoản của chính người dùng đang đăng nhập (Chuẩn Apple App Store Guideline 5.1.1(v)).
+   * Bảo vệ tuyệt đối tài khoản Tổng (sungo.vn / userType === 1) và giữ nguyên thiết bị vật lý của đại lý.
+   */
+  deleteOwnAccount(account) {
+    const acc = DeviceOwnershipService.normalizeAccount(account);
+    if (!acc) throw new Error('Thiếu thông tin tài khoản.');
+    const role = this.getUserRole(acc);
+    if (acc === 'sungo.vn' || role.userType === 1) {
+      throw new Error('Không thể tự xóa tài khoản Quản trị viên Tổng phân phối.');
+    }
+
+    let removed = false;
+    const euMap = this._endUsers();
+    if (euMap[acc]) {
+      delete euMap[acc];
+      removed = true;
+    }
+
+    if (!this.data.deletedUsers) this.data.deletedUsers = [];
+    if (this.data.users) {
+      for (const key of Object.keys(this.data.users)) {
+        if (key.toLowerCase() === acc) {
+          delete this.data.users[key];
+          removed = true;
+        }
+      }
+    }
+
+    // Nếu không phải người dùng cuối do đại lý tạo, ghi nhận vào danh sách tài khoản đã xóa
+    if (!role.isEndUser && !this.data.deletedUsers.includes(acc)) {
+      this.data.deletedUsers.push(acc);
+      removed = true;
+    }
+
+    // Chỉ gỡ liên kết tài khoản khỏi thiết bị/chia sẻ trên Zeno, KHÔNG xóa trạm hay máy vật lý của đại lý
+    for (const dev of Object.values(this.data.devices || {})) {
+      if (dev.customer && String(dev.customer).toLowerCase() === acc) dev.customer = '';
+      if (dev.installer && String(dev.installer).toLowerCase() === acc) dev.installer = '';
+    }
+    if (Array.isArray(this.data.shares)) {
+      this.data.shares = this.data.shares.filter(sh => {
+        const c = String(sh.customerAccount || '').toLowerCase();
+        const d = String(sh.dealerAccount || '').toLowerCase();
+        return c !== acc && d !== acc;
+      });
+    }
+
+    this.saveData();
+    return { success: true, deletedAccount: acc, removed };
+  }
+
   verifyEndUserLogin(identity, password) {
     const u = this.getEndUser(identity);
     if (!u || !password) return null;

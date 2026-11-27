@@ -187,6 +187,13 @@ router.post('/login', async (req, res) => {
   const acc = String(account || email || cellphone || '').toLowerCase().trim();
   const inputPass = String(password || '').trim();
 
+  if (acc && acc !== 'sungo.vn' && deviceOwnership.isUserDeleted(acc) && !deviceOwnership.getEndUser(acc)) {
+    return res.status(401).json({
+      success: false,
+      message: 'Tài khoản này đã được xóa khỏi hệ thống Zeno Solar.'
+    });
+  }
+
   // 1. Kiểm tra nếu là Tài Khoản Tổng Master (sungo.vn, sungo, admin, zeno_admin, master)
   if (acc === 'sungo.vn' || acc === 'sungo' || acc === 'zeno_admin' || acc === 'admin' || acc === 'master' || acc === 'root') {
     const isPassValid = security.verifyMasterPassword(inputPass);
@@ -653,21 +660,67 @@ const systemSettings = require('../services/systemSettings');
 
 router.post('/change-password', async (req, res) => {
   const { currentPassword, newPassword } = req.body;
-  const token = (req.headers['authorization'] || '').replace('Bearer ', '');
+  const token = String(req.headers['authorization'] || '').replace('Bearer ', '').trim();
+  const cleanOld = String(currentPassword || '').trim();
+  const cleanNew = String(newPassword || '').trim();
 
-  if (!newPassword || newPassword.length < 6) {
+  if (!cleanNew || cleanNew.length < 6) {
     return res.status(400).json({
       success: false,
       message: 'Mật khẩu mới phải có độ dài tối thiểu từ 6 ký tự trở lên.'
     });
   }
 
-  // Nếu là token live Sunwise Cloud
+  const sess = token && !token.startsWith('demo_token_') ? liveCloud.getIssuedSession(token) : null;
+  const acc = sess ? String(sess.account || '').toLowerCase() : null;
+
+  if (acc) {
+    // 1. Người dùng cuối do đại lý tạo
+    const eu = deviceOwnership.getEndUser(acc);
+    if (eu) {
+      if (!deviceOwnership.verifyEndUserLogin(acc, cleanOld)) {
+        return res.status(400).json({ success: false, message: 'Mật khẩu hiện tại không chính xác!' });
+      }
+      deviceOwnership.updateEndUser(acc, { password: cleanNew });
+      const freshToken = sessionToken.issue(eu.account, 3);
+      return res.json({
+        success: true,
+        token: freshToken,
+        message: 'Đổi mật khẩu tài khoản thành công! Mật khẩu mới đã có hiệu lực.'
+      });
+    }
+
+    // 2. Tài khoản lưu cục bộ trong deviceOwnership.data.users
+    const storedUser = deviceOwnership.data?.users?.[acc];
+    if (storedUser) {
+      const zenoHash = storedUser.passwordHash || storedUser.zenoPassword || storedUser.password;
+      const cloudPlain = storedUser.cloudPassword ? security.decryptSecret(storedUser.cloudPassword) : null;
+      const validOld = (zenoHash && security.verifyPassword(cleanOld, zenoHash)) ||
+                       (!zenoHash && cloudPlain && cleanOld === cloudPlain);
+      if (!validOld) {
+        return res.status(400).json({ success: false, message: 'Mật khẩu hiện tại không chính xác!' });
+      }
+      storedUser.passwordHash = security.hashPassword(cleanNew);
+      storedUser.passwordChangedAt = new Date().toISOString();
+      delete storedUser.password;
+      delete storedUser.zenoPassword;
+      deviceOwnership.saveData();
+      const roleInfo = deviceOwnership.getUserRole(acc);
+      const freshToken = sessionToken.issue(acc, roleInfo.userType || 2);
+      return res.json({
+        success: true,
+        token: freshToken,
+        message: 'Đổi mật khẩu tài khoản thành công! Mật khẩu mới đã có hiệu lực.'
+      });
+    }
+  }
+
+  // 3. Nếu là token live Sunwise Cloud của đại lý
   if (token && !token.startsWith('demo_token')) {
     try {
       const result = await siseliClient.post('/account/password/change', {
-        oldPassword: currentPassword,
-        newPassword: newPassword
+        oldPassword: cleanOld,
+        newPassword: cleanNew
       }, token);
       if (result.success && result.data?.code === 0) {
         return res.json({
@@ -675,16 +728,112 @@ router.post('/change-password', async (req, res) => {
           message: 'Đổi mật khẩu tài khoản Sunwise Cloud thành công!'
         });
       }
+      if (result.data?.message || result.data?.localMessage) {
+        return res.status(400).json({
+          success: false,
+          message: result.data.localMessage || result.data.message
+        });
+      }
     } catch (e) {
       console.warn('[Change Password Cloud Warning]:', e.message);
     }
   }
 
-  // Mô phỏng / Lưu thành công cho tài khoản
   return res.json({
     success: true,
     message: 'Đổi mật khẩu tài khoản thành công! Mật khẩu mới đã có hiệu lực.'
   });
+});
+
+// Tự xóa tài khoản của chính người dùng đang đăng nhập (Chuẩn Apple App Store Guideline 5.1.1(v))
+router.post('/delete-account', async (req, res) => {
+  try {
+    const token = String(req.headers['authorization'] || '').replace('Bearer ', '').trim();
+    if (!token) {
+      return res.status(401).json({ success: false, message: 'Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.' });
+    }
+    const sess = liveCloud.getIssuedSession(token);
+    if (!sess || !sess.account) {
+      return res.status(401).json({ success: false, message: 'Phiên đăng nhập đã hết hạn hoặc không hợp lệ.' });
+    }
+
+    const acc = String(sess.account).trim().toLowerCase();
+    const roleInfo = deviceOwnership.getUserRole(acc);
+    if (acc === 'sungo.vn' || roleInfo.userType === 1 || sess.userType === 1) {
+      return res.status(403).json({
+        success: false,
+        message: 'Tài khoản Quản trị viên Tổng phân phối được khóa bảo vệ, không thể tự xóa.'
+      });
+    }
+
+    const inputPass = String(req.body?.password || '').trim();
+    if (!inputPass) {
+      return res.status(400).json({
+        success: false,
+        message: 'Vui lòng nhập mật khẩu hiện tại để xác nhận xóa vĩnh viễn tài khoản.'
+      });
+    }
+
+    // Xác thực mật khẩu của chính chủ tài khoản trước khi xóa
+    let passwordVerified = false;
+    const eu = deviceOwnership.getEndUser(acc);
+    if (eu) {
+      passwordVerified = Boolean(deviceOwnership.verifyEndUserLogin(acc, inputPass));
+    } else {
+      const storedUser = deviceOwnership.data?.users?.[acc];
+      const zenoHash = storedUser?.passwordHash || storedUser?.zenoPassword || storedUser?.password;
+      const cloudPlain = storedUser?.cloudPassword ? security.decryptSecret(storedUser.cloudPassword) : null;
+      if (zenoHash && security.verifyPassword(inputPass, zenoHash)) {
+        passwordVerified = true;
+      } else if (cloudPlain && inputPass === cloudPlain) {
+        passwordVerified = true;
+      } else {
+        // Tài khoản đại lý chỉ đăng nhập trực tiếp qua Cloud Sun Wise
+        try {
+          const cloudRes = await axios.post(`${config.siseli.baseUrl}/user/login/account`, {
+            account: acc,
+            password: toMd5(inputPass),
+            clientType: 1
+          }, {
+            headers: {
+              'Content-Type': 'application/json',
+              'Time-Zone': 'Asia/Ho_Chi_Minh',
+              'X-Helios-Provider': 'sunwise'
+            },
+            timeout: 10000
+          });
+          if (cloudRes.data && cloudRes.data.code === 0) {
+            passwordVerified = true;
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (!passwordVerified) {
+      return res.status(401).json({
+        success: false,
+        message: 'Mật khẩu xác nhận không chính xác. Tài khoản chưa bị xóa.'
+      });
+    }
+
+    deviceOwnership.deleteOwnAccount(acc);
+    try {
+      await pool.query('DELETE FROM customers WHERE LOWER(account) = $1', [acc]);
+    } catch (_) {}
+    liveCloud.revokeAccountSessions(acc);
+
+    return res.json({
+      success: true,
+      deletedAccount: acc,
+      message: `Đã xóa vĩnh viễn tài khoản [${acc}] và thu hồi toàn bộ phiên đăng nhập thành công.`
+    });
+  } catch (err) {
+    console.error('[Delete Own Account Error]:', err.message);
+    return res.status(500).json({
+      success: false,
+      message: err.message || 'Lỗi máy chủ khi xử lý yêu cầu xóa tài khoản.'
+    });
+  }
 });
 
 // Lấy cài đặt người dùng (Đơn giá điện, Công suất PV, Pin lưu trữ)
@@ -1335,7 +1484,11 @@ router.post('/register-sunwise', async (req, res) => {
       cellphone: ''
     });
 
-    const token = sessionToken.issue(acc, 3);
+    if (Array.isArray(deviceOwnership.data?.deletedUsers)) {
+      deviceOwnership.data.deletedUsers = deviceOwnership.data.deletedUsers.filter(u => String(u).toLowerCase() !== acc.toLowerCase());
+      deviceOwnership.saveData();
+    }
+    const token = sessionToken.issue(acc, 2);
     if (cloudToken) {
       liveCloud.setUserCloudToken(acc, cloudToken);
       liveCloud.setUserCloudToken(token, cloudToken);

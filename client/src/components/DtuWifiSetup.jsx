@@ -76,7 +76,7 @@ export default function DtuWifiSetup({ isDark, onUseDtu, onDtuDetected }) {
   // ---------------- Bluetooth ----------------
   async function startBle() {
     if (!isBleAvailable()) {
-      setError('Bạn đang mở Zeno trên trình duyệt (web/localhost). Trình duyệt không điều khiển được Bluetooth của datalogger — hãy cài APK Zeno 1.2.0 trên điện thoại Android rồi làm bước này trong app.');
+      setError('Trình duyệt web không truy cập trực tiếp được Bluetooth BLE của bộ thu Wi-Fi Datalogger — vui lòng mở tính năng này trực tiếp trên ứng dụng di động Zeno Solar.');
       return;
     }
     setMode('ble'); setStage('scan'); setError(''); setDevices([]);
@@ -91,7 +91,7 @@ export default function DtuWifiSetup({ isDark, onUseDtu, onDtuDetected }) {
       }, { onDone: () => setScanning(false) });
     } catch (e) {
       setScanning(false);
-      setError((e.message || 'Không quét được Bluetooth.') + ' — Kiểm tra: đã bật Bluetooth và Vị trí (GPS), đã cho Zeno quyền "Thiết bị lân cận"/"Vị trí" trong Cài đặt > Ứng dụng.');
+      setError((e.message || 'Không quét được Bluetooth.') + ' — Kiểm tra: đã bật Bluetooth trên điện thoại và đã cấp quyền Bluetooth cho ứng dụng Zeno Solar trong mục Cài đặt.');
     }
   }
 

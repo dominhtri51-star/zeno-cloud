@@ -39,3 +39,49 @@ workflows:
       app_store_connect:
         auth: integration
         submit_to_testflight: true
+
+  ios-compile-check:
+    name: Zeno Solar — Kiểm thử biên dịch Xcode 26 (Chưa cần chứng chỉ Apple)
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      vars:
+        XCODE_PROJECT: "client/ios/App/App.xcodeproj"
+        XCODE_SCHEME: "App"
+      node: 20
+      xcode: latest
+    scripts:
+      - name: Cài đặt thư viện, Kiểm thử DTU BLE & Build Web Bundle iOS sạch
+        script: |
+          cd client
+          npm ci
+          cd ..
+          node --test server/test/dtu.protocol.test.mjs
+          cd client
+          npm run build:ios
+          if grep -ri "\.apk" ios/App/App/public/ ; then
+            echo "ERROR: Phát hiện chuỗi .apk lọt vào bản build iOS!"
+            exit 1
+          fi
+      - name: Biên dịch Native Swift + Capacitor 8.5 bằng Xcode mới nhất (Unsigned Release)
+        script: |
+          xcodebuild -version
+          xcodebuild -list -project "$XCODE_PROJECT"
+          xcodebuild \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$CM_BUILD_DIR/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            clean build
+          mkdir -p "$CM_BUILD_DIR/Payload"
+          cp -R "$CM_BUILD_DIR/DerivedData/Build/Products/Release-iphoneos/App.app" "$CM_BUILD_DIR/Payload/App.app"
+          cd "$CM_BUILD_DIR"
+          zip -qry "ZenoSolar-v1.2.0-unsigned.ipa" Payload
+    artifacts:
+      - ZenoSolar-v1.2.0-unsigned.ipa
+      - /tmp/xcodebuild_logs/*.log

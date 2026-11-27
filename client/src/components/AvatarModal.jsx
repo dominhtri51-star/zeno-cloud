@@ -79,13 +79,16 @@ export default function AvatarModal({ isOpen, onClose }) {
 
   return (
     <div 
-      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-[fadeIn_0.2s_ease-out] font-['Plus_Jakarta_Sans',sans-serif]"
+      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-md animate-[fadeIn_0.2s_ease-out] font-['Plus_Jakarta_Sans',sans-serif]"
       onClick={onClose}
     >
       <div 
-        className={`relative w-full max-w-lg ${isDark ? 'bg-[#0d1527] border-slate-700/80 text-white shadow-cyan-950/50' : 'bg-white border-slate-200 text-slate-900 shadow-2xl'} rounded-3xl p-5 sm:p-7 border shadow-2xl transition-all duration-300 max-h-[90vh] overflow-y-auto`}
+        className={`relative w-full sm:max-w-lg ${isDark ? 'bg-[#0d1527] border-slate-700/80 text-white shadow-cyan-950/50' : 'bg-white border-slate-200 text-slate-900 shadow-2xl'} rounded-t-3xl sm:rounded-3xl p-5 sm:p-7 border shadow-2xl transition-all duration-300 max-h-[calc(100dvh-max(env(safe-area-inset-top,0px),0.75rem))] sm:max-h-[90vh] overflow-y-auto ios-scroll safe-bottom-pb animate-sheet-up`}
         onClick={e => e.stopPropagation()}
       >
+        <div className="sm:hidden flex justify-center -mt-2 mb-3">
+          <div className={`w-10 h-1 rounded-full ${isDark ? 'bg-slate-700' : 'bg-slate-300'}`} />
+        </div>
         {/* Nút Đóng (X) */}
         <button 
           onClick={onClose}

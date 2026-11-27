@@ -6,13 +6,17 @@ import {
 import { DtuSession } from '../services/dtu/dtuProtocol';
 import { provisionWifi, STEP } from '../services/dtu/wifiProvision';
 import { scanDtus, connectDtu, isBleAvailable } from '../services/dtu/dtuBle';
+import { useAuth } from '../contexts/AuthContext';
 
 /**
  * Cấu hình Wi-Fi cho datalogger — cùng giao thức với app Sun Wise.
  * Cách 1: Bluetooth (datalogger tên "SSL_…").  Cách 2: SoftAP (điện thoại vào Wi-Fi của datalogger).
  */
 export default function DtuWifiSetup({ isDark, onUseDtu, onDtuDetected }) {
-  const [mode, setMode] = useState(null);          // 'ble' | 'softap'
+  const { mode: authMode } = useAuth();
+  const allowVirtualDtu = authMode === 'DEMO' || authMode === 'REVIEW_DEMO';
+  const [mode, setMode] = useState(null);          // 'ble' | 'softap' | 'virtual'
+  const [isVirtualSession, setIsVirtualSession] = useState(false);
   const [stage, setStage] = useState('scan');    // choose | scan | connecting | dtuid | blekey | wifi | running | result
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
@@ -67,10 +71,27 @@ export default function DtuWifiSetup({ isDark, onUseDtu, onDtuDetected }) {
 
   async function resetAll() {
     await cleanup();
-    setMode(null); setStage('scan'); setError(''); setInfo('');
+    setMode(null); setIsVirtualSession(false); setStage('scan'); setError(''); setInfo('');
     setDevices([]); setScanning(false); setDtuId(''); setDtuIdInput(''); setBleKey('');
     setSsidList(null); setSsid(''); setWifiKey(''); setProgress([]); setResult(null); setPendingTransport(null);
-    startBle();
+    if (isBleAvailable()) startBle();
+  }
+
+  async function startVirtualDemoDtu() {
+    await cleanup();
+    setError('');
+    setMode('ble');
+    setIsVirtualSession(true);
+    setStage('connecting');
+    setInfo('Đang kết nối bộ thu mẫu SSL_DEMO_8801…');
+    try {
+      const { connectVirtualDtu, VIRTUAL_DTU_DEVICE } = await import('../services/dtu/dtuVirtualSim.js');
+      const transport = connectVirtualDtu({ log });
+      await beginSession(transport, VIRTUAL_DTU_DEVICE.dtuId, true);
+    } catch (e) {
+      setStage('scan');
+      setError(e.message || 'Không khởi tạo được bộ thu mẫu.');
+    }
   }
 
   // ---------------- Bluetooth ----------------
@@ -174,8 +195,12 @@ export default function DtuWifiSetup({ isDark, onUseDtu, onDtuDetected }) {
     if (wifiKey && (wifiKey.length < 8 || wifiKey.length > 63)) { setError('Mật khẩu Wi-Fi phải từ 8 đến 63 ký tự.'); return; }
     setError(''); setProgress([]); setResult(null); setStage('running');
     cancelRef.current = { cancelled: false };
+    const timingOpt = isVirtualSession
+      ? (await import('../services/dtu/dtuVirtualSim.js')).VIRTUAL_PROVISION_TIMING
+      : undefined;
     const r = await provisionWifi(sessionRef.current, {
       ssid: ssid.trim(), key: wifiKey, signal: cancelRef.current,
+      ...(timingOpt ? { timing: timingOpt } : {}),
       onProgress: (p) => setProgress(prev => {
         const last = prev[prev.length - 1];
         if (last && last.step === p.step && last.message === p.message) return prev;
@@ -205,11 +230,21 @@ export default function DtuWifiSetup({ isDark, onUseDtu, onDtuDetected }) {
         })}
       </div>
 
-      {!isBleAvailable() && (
-        <div className={`${card} text-center space-y-2`}>
+      {!isBleAvailable() && stage === 'scan' && (
+        <div className={`${card} text-center space-y-3`}>
           <Bluetooth className="w-8 h-8 mx-auto text-cyan-500" />
-          <div className={title}>Mở bằng app Zeno trên điện thoại</div>
-          <p className={muted}>Kết nối Wi-Fi cho datalogger dùng Bluetooth của điện thoại, nên chỉ làm được trong app Zeno. Trên trình duyệt bạn vẫn liên kết thiết bị ở tab 2.</p>
+          <div className={title}>Mở bằng ứng dụng Zeno Solar trên điện thoại</div>
+          <p className={muted}>Kết nối Wi-Fi cho datalogger sử dụng Bluetooth tầm ngắn của điện thoại. Trên trình duyệt bạn vẫn có thể liên kết mã thiết bị ở tab 2.</p>
+          {allowVirtualDtu && (
+            <button
+              type="button"
+              onClick={startVirtualDemoDtu}
+              className={`${btnPrimary} w-full !py-3 flex items-center justify-center gap-2`}
+            >
+              <Radio className="w-4 h-4" />
+              <span>Thử nghiệm với Datalogger mẫu (SSL_DEMO_8801)</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -249,6 +284,16 @@ export default function DtuWifiSetup({ isDark, onUseDtu, onDtuDetected }) {
           {!scanning && (
             <button type="button" onClick={startBle} className={`${btnPrimary} w-full !py-3 flex items-center justify-center gap-2`}>
               <RefreshCw className="w-4 h-4" /> Tìm lại
+            </button>
+          )}
+          {allowVirtualDtu && !devices.some(d => d.isDtu) && (
+            <button
+              type="button"
+              onClick={startVirtualDemoDtu}
+              className={`${btnGhost} w-full !py-2.5 flex items-center justify-center gap-2`}
+            >
+              <Radio className="w-4 h-4 text-cyan-500" />
+              <span>Kết nối Datalogger mẫu (SSL_DEMO_8801)</span>
             </button>
           )}
         </div>

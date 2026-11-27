@@ -7,6 +7,11 @@ import {
   DtuSession, bleFragments, BleReassembler, dtuIdFromBleName, CMD
 } from '../../client/src/services/dtu/dtuProtocol.js';
 import { provisionWifi, STEP } from '../../client/src/services/dtu/wifiProvision.js';
+import {
+  connectVirtualDtu,
+  VIRTUAL_DTU_DEVICE,
+  VIRTUAL_PROVISION_TIMING
+} from '../../client/src/services/dtu/dtuVirtualSim.js';
 
 const DTU = '12345678901234567890';
 
@@ -140,4 +145,73 @@ test('Sai DTUID -> không giải mã được -> báo DTU không phản hồi', 
   const s = new DtuSession(dtu.transport, '99999999999999999999');
   assert.equal(await s.checkBleKeyEnabled(), null);
   assert.equal(dtu.received.length, 0);
+});
+
+test('Tên Wi-Fi tiếng Việt UTF-8 đa byte & mật khẩu 63 ký tự đặc biệt qua gói BLE 18B', async () => {
+  fastCmd();
+  const dtu = fakeDtu({});
+  const s = new DtuSession(dtu.transport, DTU);
+  const vnSsid = 'Điện Mặt Trời Nhà Phố 2.4GHz';
+  const maxPass = 'Zeno!@#$%^&*()_+-=1234567890AbCdEfGhIjKlMnOpQrStUvWxYz123456789';
+  assert.equal(maxPass.length, 63);
+  assert.equal(await s.setWifiConfig(vnSsid, maxPass), true);
+  assert.deepEqual(dtu.received[0], {
+    CID: 30005,
+    PL: { SSID: vnSsid, Key: maxPass }
+  });
+});
+
+test('BleReassembler chịu được gói hỏng, gói rỗng và tự reset khi bắt đầu luồng mới (seq=1)', () => {
+  const r = new BleReassembler();
+  // Gói quá ngắn (< 3 byte header) hoặc sai độ dài -> bỏ qua an toàn
+  assert.equal(r.push([]), null);
+  assert.equal(r.push([1, 2]), null);
+  // Đang nhận dở gói 1/2 của luồng cũ (bị rớt gói 2/2 trên sóng BLE)
+  assert.equal(r.push([1, 2, 3, 10, 20, 30]), null);
+  // Luồng mới bắt đầu lại từ seq=1 -> tự reset và ghép đúng luồng mới
+  const payload = Array.from({ length: 40 }, (_, i) => (i * 7) & 0xff);
+  const frags = bleFragments(payload);
+  assert.equal(frags.length, 3);
+  assert.equal(r.push(frags[0]), null);
+  assert.equal(r.push(frags[1]), null);
+  assert.deepEqual(r.push(frags[2]), payload);
+});
+
+test('Luồng cấu hình: lỗi cấp IP router (R=4) dừng ngay lập tức', async () => {
+  fastCmd();
+  const dtu = fakeDtu({ diagSeq: [{ WConn: 0, R: 4 }] });
+  const s = new DtuSession(dtu.transport, DTU);
+  const r = await provisionWifi(s, { ssid: 'NhaToi', key: '12345678', timing: FAST });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 4);
+});
+
+test('Luồng cấu hình: người dùng bấm Hủy (signal.cancelled=true) trả về mã 999', async () => {
+  fastCmd();
+  const dtu = fakeDtu({ diagSeq: [{ WConn: 0, R: 1 }] });
+  const s = new DtuSession(dtu.transport, DTU);
+  const sig = { cancelled: false };
+  setTimeout(() => { sig.cancelled = true; }, 35);
+  const r = await provisionWifi(s, { ssid: 'NhaToi', key: '12345678', signal: sig, timing: FAST });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 999);
+});
+
+test('Virtual DTU Simulator (SSL_DEMO_8801) chạy trọn vẹn AES-128 + BLE 18B từ đầu đến cuối', async () => {
+  fastCmd();
+  const transport = connectVirtualDtu();
+  const s = new DtuSession(transport, VIRTUAL_DTU_DEVICE.dtuId);
+  assert.equal(await s.checkBleKeyEnabled(), false);
+  const ssids = await s.getSsidList();
+  assert.ok(Array.isArray(ssids) && ssids.length >= 3);
+  assert.equal(ssids[0].ssid, 'Solar_Home_2.4G');
+
+  const res = await provisionWifi(s, {
+    ssid: ssids[0].ssid,
+    key: 'zeno12345678',
+    timing: { ...VIRTUAL_PROVISION_TIMING, settle: 30, poll: 30 }
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.code, 800);
+  await transport.close();
 });

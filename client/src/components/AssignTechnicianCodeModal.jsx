@@ -60,10 +60,19 @@ export default function AssignTechnicianCodeModal({ isOpen, customer, onClose, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto font-['Plus_Jakarta_Sans',sans-serif]">
-      <div className={`border rounded-3xl w-full max-w-md overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-200 space-y-5 p-6 sm:p-7 relative transition-colors duration-300 ${
-        isDark ? 'bg-[#0b101e] border-amber-500/40 text-white shadow-amber-500/10' : 'bg-white border-amber-200 text-slate-900 shadow-2xl'
-      }`}>
+    <div
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 font-['Plus_Jakarta_Sans',sans-serif]"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`border rounded-t-3xl sm:rounded-3xl w-full sm:max-w-md overflow-y-auto ios-scroll max-h-[calc(100dvh-max(env(safe-area-inset-top,0px),0.75rem))] sm:max-h-[90vh] shadow-2xl animate-sheet-up space-y-5 p-5 sm:p-7 safe-bottom-pb relative transition-colors duration-300 ${
+          isDark ? 'bg-[#0b101e] border-amber-500/40 text-white shadow-amber-500/10' : 'bg-white border-amber-200 text-slate-900 shadow-2xl'
+        }`}
+      >
+        <div className="sm:hidden flex justify-center -mt-2 mb-1">
+          <div className={`w-10 h-1 rounded-full ${isDark ? 'bg-slate-700' : 'bg-slate-300'}`} />
+        </div>
         
         {/* Header */}
         <div className={`flex items-start justify-between gap-4 pb-3 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>

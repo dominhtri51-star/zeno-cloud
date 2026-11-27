@@ -106,8 +106,11 @@ function UserFormModal({ isDark, mode, initial, stations, stationsLoading, stati
       <form
         onSubmit={submit}
         onClick={e => e.stopPropagation()}
-        className={`w-full sm:max-w-xl max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-3xl border shadow-2xl ${isDark ? 'bg-[#0c1322] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}
+        className={`w-full sm:max-w-xl max-h-[calc(100dvh-max(env(safe-area-inset-top,0px),0.75rem))] sm:max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-3xl border shadow-2xl safe-bottom-pb animate-sheet-up ${isDark ? 'bg-[#0c1322] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}
       >
+        <div className="pt-2 pb-0.5 sm:hidden flex justify-center shrink-0">
+          <div className={`w-10 h-1 rounded-full ${isDark ? 'bg-slate-700' : 'bg-slate-300'}`} />
+        </div>
         <div className={`px-5 py-4 border-b flex items-center justify-between ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
           <div className="flex items-center gap-2">
             <UserPlus className="w-5 h-5 text-emerald-500" />

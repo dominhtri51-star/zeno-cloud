@@ -104,8 +104,17 @@ export default function StationSettingsModal({ isOpen, onClose, station, onSaved
   };
 
   return (
-    <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 overflow-y-auto animate-fade-in font-['Plus_Jakarta_Sans',sans-serif]">
-      <div className={`w-full max-w-2xl ${isDark ? 'bg-[#0b101e] border-slate-700/80 text-white' : 'bg-white border-slate-200 text-slate-900'} border rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh] transition-colors duration-300`}>
+    <div
+      className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in font-['Plus_Jakarta_Sans',sans-serif]"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`w-full sm:max-w-2xl ${isDark ? 'bg-[#0b101e] border-slate-700/80 text-white' : 'bg-white border-slate-200 text-slate-900'} border rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[calc(100dvh-max(env(safe-area-inset-top,0px),0.75rem))] sm:max-h-[90vh] safe-bottom-pb animate-sheet-up transition-colors duration-300`}
+      >
+        <div className="pt-2 pb-0.5 sm:hidden flex justify-center shrink-0">
+          <div className={`w-10 h-1 rounded-full ${isDark ? 'bg-slate-700' : 'bg-slate-300'}`} />
+        </div>
         
         {/* Modal Header */}
         <div className={`p-3.5 sm:p-5 border-b ${isDark ? 'border-slate-800 bg-slate-900/80' : 'border-slate-200 bg-slate-50/90'} flex items-center justify-between shrink-0`}>

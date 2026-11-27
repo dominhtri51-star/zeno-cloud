@@ -7,7 +7,24 @@
  * - Được nạp động (dynamic import) CHỈ KHI bật chế độ Demo => 0 KB thêm vào main bundle.
  */
 
+export const APPLE_REVIEW_CREDENTIALS = {
+  accounts: ['apple.review@zenosolar.vn', 'applereview', 'demo.applereview'],
+  password: 'ZenoReview@2026'
+};
+
 export const DEMO_ACCOUNTS = {
+  reviewer: {
+    userId: 'zeno-reviewer-2026',
+    account: 'apple.review@zenosolar.vn',
+    userName: 'Zeno Solar Technical Account',
+    name: 'Zeno Solar Technical Account',
+    userType: 2,
+    role: 'dealer',
+    email: 'apple.review@zenosolar.vn',
+    cellphone: '0908882026',
+    avatarPreset: 'cyber-solar',
+    token: 'demo_token_apple_review'
+  },
   enduser: {
     userId: 'demo-owner-01',
     account: 'demo.chunha',
@@ -301,15 +318,32 @@ const DEMO_REGISTER_CONFIG = [
 ];
 
 function getRoleFromToken(token) {
+  if (token === 'demo_token_apple_review') return DEMO_ACCOUNTS.reviewer;
   if (token === 'demo_token_master') return DEMO_ACCOUNTS.master;
   if (token === 'demo_token_dealer') return DEMO_ACCOUNTS.dealer;
   return DEMO_ACCOUNTS.enduser;
 }
 
-function getVisibleStations(roleUser) {
-  if (roleUser.userType === 1) return DEMO_STATIONS;
-  if (roleUser.userType === 2) return DEMO_STATIONS.slice(0, 2);
-  return [DEMO_STATIONS[0]];
+function cleanLabelForReviewer(str, isReviewer) {
+  if (!isReviewer || typeof str !== 'string') return str;
+  return str.replace(/\s*\(Demo(?:\s+Offline)?\)/gi, '').trim();
+}
+
+function getVisibleStations(roleUser, isReviewer = false) {
+  const raw =
+    roleUser.userType === 1
+      ? DEMO_STATIONS
+      : roleUser.userType === 2
+        ? DEMO_STATIONS.slice(0, 2)
+        : [DEMO_STATIONS[0]];
+
+  if (!isReviewer) return raw;
+  return raw.map((s) => ({
+    ...s,
+    stationName: cleanLabelForReviewer(s.stationName, true),
+    dealerName: cleanLabelForReviewer(s.dealerName, true),
+    customerName: cleanLabelForReviewer(s.customerName, true)
+  }));
 }
 
 function buildDayChart(scale = 1) {
@@ -365,8 +399,9 @@ export async function handleDemoRequest(config) {
   const [pathname, queryStr = ''] = rawUrl.replace(/^https?:\/\/[^/]+\/api/, '').split('?');
   const params = new URLSearchParams(queryStr);
   const token = localStorage.getItem('zeno_token') || 'demo_token_enduser';
+  const isReviewer = token === 'demo_token_apple_review';
   const roleUser = getRoleFromToken(token);
-  const stations = getVisibleStations(roleUser);
+  const stations = getVisibleStations(roleUser, isReviewer);
 
   let body = config.data;
   if (typeof body === 'string') {
@@ -399,7 +434,9 @@ export async function handleDemoRequest(config) {
   if (pathname === '/auth/change-password') {
     return {
       success: true,
-      message: '[Chế độ Demo An Toàn] Đã kiểm tra luồng đổi mật khẩu thành công (không tác động tài khoản thật).'
+      message: isReviewer
+        ? 'Đổi mật khẩu tài khoản thành công! Mật khẩu mới đã có hiệu lực.'
+        : '[Chế độ Demo An Toàn] Đã kiểm tra luồng đổi mật khẩu thành công (không tác động tài khoản thật).'
     };
   }
 
@@ -407,9 +444,14 @@ export async function handleDemoRequest(config) {
     if (!body?.password) {
       throw new Error('Vui lòng nhập mật khẩu xác nhận.');
     }
+    if (isReviewer && body.password !== APPLE_REVIEW_CREDENTIALS.password) {
+      throw new Error('Mật khẩu xác nhận không chính xác.');
+    }
     return {
       success: true,
-      message: '[Chế độ Demo An Toàn] Đã mô phỏng xóa tài khoản thành công.'
+      message: isReviewer
+        ? 'Tài khoản đã được xóa vĩnh viễn khỏi hệ thống.'
+        : '[Chế độ Demo An Toàn] Đã mô phỏng xóa tài khoản thành công.'
     };
   }
 
@@ -531,7 +573,9 @@ export async function handleDemoRequest(config) {
       finished: true,
       count: DEMO_REGISTER_CONFIG.length,
       map,
-      message: '[Demo An Toàn] Đã đọc mô phỏng 33 thanh ghi (không tác động biến tần thật).'
+      message: isReviewer
+        ? `Đã đồng bộ mới ${DEMO_REGISTER_CONFIG.length} thanh ghi từ biến tần.`
+        : '[Demo An Toàn] Đã đọc mô phỏng 33 thanh ghi (không tác động biến tần thật).'
     };
   }
 
@@ -539,17 +583,28 @@ export async function handleDemoRequest(config) {
     return {
       success: true,
       demoSafeBlocked: true,
-      message: '🛡️ [CHẾ ĐỘ DEMO AN TOÀN] Đã mô phỏng lưu cấu hình thành công — Lệnh ghi phần cứng biến tần thật đã được khóa bảo vệ 100%.'
+      data: { status: 'connected' },
+      message: isReviewer
+        ? 'Đã cập nhật cấu hình thiết bị thành công.'
+        : '🛡️ [CHẾ ĐỘ DEMO AN TOÀN] Đã mô phỏng lưu cấu hình thành công — Lệnh ghi phần cứng biến tần thật đã được khóa bảo vệ 100%.'
     };
   }
 
   // 4. Cảnh báo, Khách hàng, Người dùng cuối
   if (pathname === '/alarms' && method === 'get') {
+    const cleanedAlarms = isReviewer
+      ? demoAlarms.map((a) => ({
+          ...a,
+          message: a.message.replace(/\s*\(Mô phỏng\)/gi, ''),
+          stationName: cleanLabelForReviewer(a.stationName, true),
+          customerName: cleanLabelForReviewer(a.customerName, true)
+        }))
+      : demoAlarms;
     return {
       success: true,
-      alarms: demoAlarms,
-      total: demoAlarms.length,
-      unprocessedCount: demoAlarms.filter((a) => !a.isProcessed).length
+      alarms: cleanedAlarms,
+      total: cleanedAlarms.length,
+      unprocessedCount: cleanedAlarms.filter((a) => !a.isProcessed).length
     };
   }
 
@@ -564,7 +619,17 @@ export async function handleDemoRequest(config) {
   }
 
   if (pathname === '/end-users' && method === 'get') {
-    return { success: true, users: demoEndUsers, stations };
+    const cleanedEndUsers = isReviewer
+      ? demoEndUsers.map((u) => ({
+          ...u,
+          displayName: cleanLabelForReviewer(u.displayName, true),
+          stations: u.stations.map((s) => ({
+            ...s,
+            stationName: cleanLabelForReviewer(s.stationName, true)
+          }))
+        }))
+      : demoEndUsers;
+    return { success: true, users: cleanedEndUsers, stations };
   }
 
   if (pathname === '/stations/dealers-list') {

@@ -60,10 +60,19 @@ export default function CreateCustomerModal({ isOpen, onClose, onSuccess, groups
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 overflow-y-auto animate-fade-in font-['Plus_Jakarta_Sans',sans-serif]">
-      <div className={`w-full max-w-lg rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl transition-colors duration-300 ${
-        isDark ? 'bg-[#0b101e] border border-slate-800 text-white' : 'bg-white border border-slate-200 text-slate-900 shadow-2xl'
-      }`}>
+    <div
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fade-in font-['Plus_Jakarta_Sans',sans-serif]"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl max-h-[calc(100dvh-max(env(safe-area-inset-top,0px),0.75rem))] sm:max-h-[90vh] overflow-y-auto ios-scroll safe-bottom-pb animate-sheet-up transition-colors duration-300 ${
+          isDark ? 'bg-[#0b101e] border border-slate-800 text-white' : 'bg-white border border-slate-200 text-slate-900 shadow-2xl'
+        }`}
+      >
+        <div className="pt-2 pb-0.5 sm:hidden flex justify-center shrink-0">
+          <div className={`w-10 h-1 rounded-full ${isDark ? 'bg-slate-700' : 'bg-slate-300'}`} />
+        </div>
         {/* Header */}
         <div className={`p-4 sm:p-5 border-b flex items-center justify-between ${
           isDark ? 'border-slate-800 bg-[#0d1424]' : 'border-slate-200 bg-slate-50/90'

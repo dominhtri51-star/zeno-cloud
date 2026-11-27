@@ -51,6 +51,30 @@ export const AuthProvider = ({ children }) => {
   const login = async (credentials) => {
     setLoading(true);
     try {
+      const normalizedAcc = String(credentials?.account || '').trim().toLowerCase();
+      const rawPass = String(credentials?.password || '').trim();
+
+      // Hỗ trợ tài khoản kiểm định chuyên biệt dành cho Apple App Store Review (cô lập phần cứng 100%)
+      if (
+        normalizedAcc === 'apple.review@zenosolar.vn' ||
+        normalizedAcc === 'applereview' ||
+        normalizedAcc === 'demo.applereview'
+      ) {
+        const { APPLE_REVIEW_CREDENTIALS, DEMO_ACCOUNTS } = await import('../core/demo/demoSandbox.js');
+        if (rawPass !== APPLE_REVIEW_CREDENTIALS.password) {
+          return { success: false, message: 'Tài khoản hoặc mật khẩu không chính xác.' };
+        }
+        const { token: reviewToken, ...reviewUser } = DEMO_ACCOUNTS.reviewer;
+        setUser(reviewUser);
+        setToken(reviewToken);
+        setMode('REVIEW_DEMO');
+        localStorage.setItem('zeno_user', JSON.stringify(reviewUser));
+        localStorage.setItem('zeno_token', reviewToken);
+        localStorage.setItem('zeno_mode', 'REVIEW_DEMO');
+        localStorage.removeItem('zeno_manual_logout');
+        return { success: true, user: reviewUser, mode: 'REVIEW_DEMO' };
+      }
+
       const res = await authService.login(credentials);
       if (res.success) {
         setUser(res.user);

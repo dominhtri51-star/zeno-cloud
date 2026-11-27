@@ -16,10 +16,13 @@ workflows:
       node: 20
       xcode: latest
     scripts:
-      - name: Cài đặt thư viện & Build giao diện Zeno Solar (iOS Clean Target)
+      - name: Cài đặt thư viện, Kiểm thử giao thức DTU BLE & Build bản iOS sạch
         script: |
           cd client
           npm ci
+          cd ..
+          node --test server/test/dtu.protocol.test.mjs
+          cd client
           npm run build:ios
       - name: Thiết lập chứng chỉ ký số Apple Distribution
         script: |

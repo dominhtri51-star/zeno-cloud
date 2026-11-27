@@ -42,7 +42,7 @@ cp "$SCRIPT_DIR/ios/ExportOptions.plist" "$TMP_EXPORT_PLIST"
 /usr/libexec/PlistBuddy -c "Add :teamID string $TEAM_ID" "$TMP_EXPORT_PLIST" 2>/dev/null || \
 /usr/libexec/PlistBuddy -c "Set :teamID $TEAM_ID" "$TMP_EXPORT_PLIST"
 
-echo "🏗️ [3/4] Đóng gói Archive iOS Release (Bundle ID: com.zenosolar.app, v1.2.0 build 10)..."
+echo "🏗️ [2/3] Đóng gói Archive iOS Release (Bundle ID: com.zenosolar.app, v1.2.0 build 11)..."
 xcodebuild archive \
   -project "$SCRIPT_DIR/ios/App/App.xcodeproj" \
   -scheme App \

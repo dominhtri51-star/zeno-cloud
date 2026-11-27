@@ -65,7 +65,7 @@ export default function BottomNav({ currentPage, onNavigate, hidden = false }) {
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
-              className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-2xl transition-all duration-200 active:scale-95 cursor-pointer ${
+              className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 px-1 rounded-2xl transition-all duration-200 active:scale-95 focus:outline-none cursor-pointer ${
                 isActive
                   ? isDark
                     ? 'text-cyan-400 font-extrabold bg-cyan-500/12'

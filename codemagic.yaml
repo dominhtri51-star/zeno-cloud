@@ -13,22 +13,31 @@ workflows:
         XCODE_PROJECT: "client/ios/App/App.xcodeproj"
         XCODE_SCHEME: "App"
         BUNDLE_ID: "com.zenosolar.app"
-      node: 20
+      node: 22
       xcode: latest
     scripts:
       - name: Cài đặt thư viện, Kiểm thử giao thức DTU BLE & Build bản iOS sạch
         script: |
+          set -e
+          node -v
           cd client
           npm ci
           cd ..
           node --test server/test/dtu.protocol.test.mjs
           cd client
           npm run build:ios
+          test -f ios/App/App/public/index.html
+          if grep -ri "\.apk" ios/App/App/public/ ; then
+            echo "ERROR: Phát hiện chuỗi .apk lọt vào bản build iOS!"
+            exit 1
+          fi
       - name: Thiết lập chứng chỉ ký số Apple Distribution
         script: |
+          set -e
           xcode-project use-profiles --project "$XCODE_PROJECT"
       - name: Đóng gói file .ipa chuẩn App Store
         script: |
+          set -e
           xcode-project build-ipa \
             --project "$XCODE_PROJECT" \
             --scheme "$XCODE_SCHEME"
@@ -48,23 +57,27 @@ workflows:
       vars:
         XCODE_PROJECT: "client/ios/App/App.xcodeproj"
         XCODE_SCHEME: "App"
-      node: 20
+      node: 22
       xcode: latest
     scripts:
       - name: Cài đặt thư viện, Kiểm thử DTU BLE & Build Web Bundle iOS sạch
         script: |
+          set -e
+          node -v
           cd client
           npm ci
           cd ..
           node --test server/test/dtu.protocol.test.mjs
           cd client
           npm run build:ios
+          test -f ios/App/App/public/index.html
           if grep -ri "\.apk" ios/App/App/public/ ; then
             echo "ERROR: Phát hiện chuỗi .apk lọt vào bản build iOS!"
             exit 1
           fi
       - name: Biên dịch Native Swift + Capacitor 8.5 bằng Xcode mới nhất (Unsigned Release)
         script: |
+          set -e
           xcodebuild -version
           xcodebuild -list -project "$XCODE_PROJECT"
           xcodebuild \
@@ -82,6 +95,7 @@ workflows:
           cp -R "$CM_BUILD_DIR/DerivedData/Build/Products/Release-iphoneos/App.app" "$CM_BUILD_DIR/Payload/App.app"
           cd "$CM_BUILD_DIR"
           zip -qry "ZenoSolar-v1.2.0-unsigned.ipa" Payload
+          ls -lh "ZenoSolar-v1.2.0-unsigned.ipa"
     artifacts:
       - ZenoSolar-v1.2.0-unsigned.ipa
       - /tmp/xcodebuild_logs/*.log

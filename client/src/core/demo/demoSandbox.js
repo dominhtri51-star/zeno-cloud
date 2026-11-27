@@ -462,7 +462,7 @@ export async function handleDemoRequest(config) {
         gridVoltage: isOffline ? null : 231.4,
         gridFreq: isOffline ? null : 50.02,
         gridCurrent: isOffline ? null : Number((3.54 * scale).toFixed(1)),
-        batteryPower: isOffline ? null : Math.round(1420 * scale),
+        batteryPower: isOffline ? null : Math.round(-1420 * scale),
         batterySoc: st.batterySoc,
         batteryVoltage: isOffline ? null : 53.6,
         batteryCurrent: isOffline ? null : Number((26.5 * scale).toFixed(1)),

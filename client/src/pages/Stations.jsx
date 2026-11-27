@@ -1,28 +1,33 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { 
   Zap, BatteryCharging, Sun, Home, MapPin, Activity, 
   CheckCircle, RefreshCw, Sliders, Radio, ArrowRight, Eye, 
   Cpu, Server, ChevronRight, ShieldCheck, Users, PlusCircle, Wifi,
   Trash2, AlertOctagon, Search, X, Filter, Hash, Tag, Check, Sparkles,
-  ArrowUpDown, Layers, Share2, UserCheck, ArrowRightLeft, Building
+  ArrowUpDown, Layers, Share2, UserCheck, ArrowRightLeft, Building,
+  Settings as SettingsIcon
 } from 'lucide-react';
-import api, { monitoringService, authService } from '../services/api';
+import { monitoringService } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import InverterSettingsModal from '../components/InverterSettingsModal';
-import ClaimDeviceModal from '../components/ClaimDeviceModal';
-import StationSettingsModal from '../components/StationSettingsModal';
-import ShareStationModal from '../components/ShareStationModal';
-import ReassignDealerModal from '../components/ReassignDealerModal';
-import SafeDeleteModal from '../components/SafeDeleteModal';
-import ClusterFleetModal from '../components/ClusterFleetModal';
-import { Settings as SettingsIcon } from 'lucide-react';
+import { useAppActive } from '../platform/nativeLifecycle';
+import { ErrorStateCard } from '../components/ui/StateViews';
+
+const InverterSettingsModal = lazy(() => import('../components/InverterSettingsModal'));
+const ClaimDeviceModal = lazy(() => import('../components/ClaimDeviceModal'));
+const StationSettingsModal = lazy(() => import('../components/StationSettingsModal'));
+const ShareStationModal = lazy(() => import('../components/ShareStationModal'));
+const ReassignDealerModal = lazy(() => import('../components/ReassignDealerModal'));
+const SafeDeleteModal = lazy(() => import('../components/SafeDeleteModal'));
+const ClusterFleetModal = lazy(() => import('../components/ClusterFleetModal'));
 
 export default function Stations({ onNavigate, onSelectDevice }) {
   const { user } = useAuth();
   const { isDark } = useTheme();
+  const isAppActive = useAppActive();
   const [stations, setStations] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [isConfigOpen, setIsConfigOpen] = useState(false);
   const [configStation, setConfigStation] = useState(null);
   
@@ -70,14 +75,16 @@ export default function Stations({ onNavigate, onSelectDevice }) {
       if (cancelled) return;
       timer = setTimeout(async () => {
         if (cancelled) return;
-        if (typeof document === 'undefined' || !document.hidden) {
+        if (isAppActive && (typeof document === 'undefined' || !document.hidden)) {
           await loadStations(false);
         }
         scheduleNext();
       }, 15000);
     };
 
-    loadStations(true).finally(scheduleNext);
+    if (isAppActive) {
+      loadStations(true).finally(scheduleNext);
+    }
 
     const onVisibility = () => {
       if (!cancelled && typeof document !== 'undefined' && !document.hidden) {
@@ -96,11 +103,12 @@ export default function Stations({ onNavigate, onSelectDevice }) {
         document.removeEventListener('visibilitychange', onVisibility);
       }
     };
-  }, []);
+  }, [isAppActive]);
 
   const loadStations = async (showLoading = true) => {
     try {
       if (showLoading) setLoading(true);
+      setLoadError('');
       const raw = await monitoringService.getStations();
       const list = Array.isArray(raw) 
         ? raw 
@@ -108,6 +116,7 @@ export default function Stations({ onNavigate, onSelectDevice }) {
       setStations(Array.isArray(list) ? list : []);
     } catch (e) {
       console.error('[Stations Load Error]:', e);
+      setLoadError(e.message || 'Không thể kết nối máy chủ để tải danh sách trạm.');
     } finally {
       if (showLoading) setLoading(false);
     }
@@ -784,67 +793,103 @@ export default function Stations({ onNavigate, onSelectDevice }) {
         </div>
       )}
 
-      {/* Remote Configuration Modal (Mở cho tất cả các vai trò trong giai đoạn phát triển) */}
-      <InverterSettingsModal
-        station={configStation}
-        isOpen={isConfigOpen}
-        readOnly={!canConfigStation(configStation)}
-        onClose={() => setIsConfigOpen(false)}
-      />
+      {!loading && loadError && stations.length === 0 && (
+        <ErrorStateCard
+          title="Chưa tải được danh sách trạm"
+          message={loadError}
+          onRetry={() => loadStations(true)}
+        />
+      )}
 
-      {/* Claim Device & WiFi Provisioning Modal (Mở cho tất cả các vai trò: Tổng PP, Thợ & Chủ Nhà) */}
-      <ClaimDeviceModal
-        isOpen={isClaimOpen}
-        onClose={() => setIsClaimOpen(false)}
-        onSuccess={loadStations}
-      />
+      {/* Remote Configuration Modal (nạp động khi mở) */}
+      {isConfigOpen && (
+        <Suspense fallback={null}>
+          <InverterSettingsModal
+            station={configStation}
+            isOpen={isConfigOpen}
+            readOnly={!canConfigStation(configStation)}
+            onClose={() => setIsConfigOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      {/* Station Project Settings Modal (Đơn giá tiền điện, PV, Pin lưu trữ riêng của trạm) */}
-      <StationSettingsModal
-        isOpen={isProjectSettingsOpen}
-        station={selectedStationForSettings}
-        onClose={() => setIsProjectSettingsOpen(false)}
-        onSaved={loadStations}
-      />
+      {/* Claim Device & WiFi Provisioning Modal (nạp động khi mở) */}
+      {isClaimOpen && (
+        <Suspense fallback={null}>
+          <ClaimDeviceModal
+            isOpen={isClaimOpen}
+            onClose={() => setIsClaimOpen(false)}
+            onSuccess={loadStations}
+          />
+        </Suspense>
+      )}
 
-      {/* Share Station to Dealer Modal (Dành riêng cho Chủ Nhà / Người Dùng Cuối) */}
-      <ShareStationModal
-        isOpen={isShareModalOpen}
-        station={selectedStationForShare}
-        onClose={() => setIsShareModalOpen(false)}
-        onShared={loadStations}
-      />
+      {/* Station Project Settings Modal */}
+      {isProjectSettingsOpen && (
+        <Suspense fallback={null}>
+          <StationSettingsModal
+            isOpen={isProjectSettingsOpen}
+            station={selectedStationForSettings}
+            onClose={() => setIsProjectSettingsOpen(false)}
+            onSaved={loadStations}
+          />
+        </Suspense>
+      )}
 
-      {/* 👑 Reassign Dealer Modal (Dành Cho Master) */}
-      <ReassignDealerModal
-        isOpen={isReassignOpen}
-        station={reassignStation}
-        device={reassignDevice}
-        onClose={() => setIsReassignOpen(false)}
-        onSuccess={loadStations}
-      />
+      {/* Share Station to Dealer Modal */}
+      {isShareModalOpen && (
+        <Suspense fallback={null}>
+          <ShareStationModal
+            isOpen={isShareModalOpen}
+            station={selectedStationForShare}
+            onClose={() => setIsShareModalOpen(false)}
+            onShared={loadStations}
+          />
+        </Suspense>
+      )}
 
-      {/* 🔒 Safe Delete Modal (Master nhập sungo123, Dealer nhập Serial Number) */}
-      <SafeDeleteModal
-        isOpen={isSafeDeleteOpen}
-        onClose={() => setIsSafeDeleteOpen(false)}
-        onConfirm={handleExecuteSafeDelete}
-        title={safeDeleteTarget?.title}
-        itemName={safeDeleteTarget?.name}
-        itemId={safeDeleteTarget?.id}
-        itemType={safeDeleteTarget?.type}
-        serialNumber={safeDeleteTarget?.serialNumber}
-        isMaster={isDistributor}
-        isDealer={isInstaller}
-      />
+      {/* 👑 Reassign Dealer Modal */}
+      {isReassignOpen && (
+        <Suspense fallback={null}>
+          <ReassignDealerModal
+            isOpen={isReassignOpen}
+            station={reassignStation}
+            device={reassignDevice}
+            onClose={() => setIsReassignOpen(false)}
+            onSuccess={loadStations}
+          />
+        </Suspense>
+      )}
 
-      {/* ⚡ Modal Xem Gộp Cụm Trạm (Song Song / 3 Pha) */}
-      <ClusterFleetModal
-        isOpen={isFleetModalOpen}
-        station={selectedFleetStation}
-        onClose={() => setIsFleetModalOpen(false)}
-        onConfirmFleet={handleConfirmFleet}
-      />
+      {/* 🔒 Safe Delete Modal */}
+      {isSafeDeleteOpen && (
+        <Suspense fallback={null}>
+          <SafeDeleteModal
+            isOpen={isSafeDeleteOpen}
+            onClose={() => setIsSafeDeleteOpen(false)}
+            onConfirm={handleExecuteSafeDelete}
+            title={safeDeleteTarget?.title}
+            itemName={safeDeleteTarget?.name}
+            itemId={safeDeleteTarget?.id}
+            itemType={safeDeleteTarget?.type}
+            serialNumber={safeDeleteTarget?.serialNumber}
+            isMaster={isDistributor}
+            isDealer={isInstaller}
+          />
+        </Suspense>
+      )}
+
+      {/* ⚡ Modal Xem Gộp Cụm Trạm */}
+      {isFleetModalOpen && (
+        <Suspense fallback={null}>
+          <ClusterFleetModal
+            isOpen={isFleetModalOpen}
+            station={selectedFleetStation}
+            onClose={() => setIsFleetModalOpen(false)}
+            onConfirmFleet={handleConfirmFleet}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

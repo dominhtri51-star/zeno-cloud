@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { 
   X, PlusCircle, CheckCircle2, AlertCircle, ShieldCheck, Cpu,
   Wifi, RefreshCw, Radio, Server, Check, ArrowRight, ArrowLeft,
@@ -10,8 +10,10 @@ import api from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { bleService, classifyBleDevice } from '../services/bleService';
-import DtuWifiSetup from './DtuWifiSetup';
 import { scanDtus, isBleAvailable } from '../services/dtu/dtuBle';
+import { pushBackHandler } from '../platform/nativeLifecycle';
+
+const DtuWifiSetup = lazy(() => import('./DtuWifiSetup'));
 
 export default function ClaimDeviceModal({ isOpen, onClose, onSuccess }) {
   const { user } = useAuth();
@@ -304,13 +306,30 @@ export default function ClaimDeviceModal({ isOpen, onClose, onSuccess }) {
     }
   };
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    return pushBackHandler(() => {
+      if (onClose) onClose();
+      return true;
+    });
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in font-['Plus_Jakarta_Sans',sans-serif]">
-      <div className={`w-full max-w-xl rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] transition-colors duration-300 ${
-        isDark ? 'bg-[#0c1222] border border-slate-800/90 text-white' : 'bg-white border border-slate-200 text-slate-900'
-      }`}>
+    <div
+      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-md animate-fade-in font-['Plus_Jakarta_Sans',sans-serif]"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-max(env(safe-area-inset-top,0px),0.75rem))] sm:max-h-[90vh] safe-bottom-pb animate-sheet-up transition-colors duration-300 ${
+          isDark ? 'bg-[#0c1222] border border-slate-800/90 text-white' : 'bg-white border border-slate-200 text-slate-900'
+        }`}
+      >
+        <div className="pt-2 pb-0.5 sm:hidden flex justify-center shrink-0">
+          <div className={`w-10 h-1 rounded-full ${isDark ? 'bg-slate-700' : 'bg-slate-300'}`} />
+        </div>
         
         {/* Header Modal */}
         <div className={`p-4 border-b flex items-center justify-between ${
@@ -378,17 +397,19 @@ export default function ClaimDeviceModal({ isOpen, onClose, onSuccess }) {
         </div>
 
         {/* Modal Body */}
-        <div className="overflow-y-auto p-4 sm:p-5 flex-1 custom-scrollbar space-y-4">
+        <div className="overflow-y-auto ios-scroll p-4 sm:p-5 flex-1 space-y-4">
 
           {/* ========================================================= */}
           {/* ========== TAB 1: CÀI ĐẶT WI-FI DATALOGGER ============== */}
           {/* ========================================================= */}
           {activeTab === 'wifi' && (
-            <DtuWifiSetup
-              isDark={isDark}
-              onDtuDetected={(id) => setDtuCode(id)}
-              onUseDtu={(id) => { setDtuCode(id); setActiveTab('claim'); handleLookupDtu(id); }}
-            />
+            <Suspense fallback={<div className="py-10 text-center text-xs text-slate-400">Đang tải bộ kết nối Bluetooth DTU...</div>}>
+              <DtuWifiSetup
+                isDark={isDark}
+                onDtuDetected={(id) => setDtuCode(id)}
+                onUseDtu={(id) => { setDtuCode(id); setActiveTab('claim'); handleLookupDtu(id); }}
+              />
+            </Suspense>
           )}
 
           {/* ========================================================= */}

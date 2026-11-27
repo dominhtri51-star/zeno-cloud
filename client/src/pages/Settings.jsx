@@ -151,7 +151,7 @@ export default function Settings({ onNavigate }) {
       </div>
 
       {/* Tabs Navigation */}
-      <div className={`flex items-center space-x-2 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'} pb-2 overflow-x-auto`}>
+      <div className={`flex items-center space-x-2 border-b ${isDark ? 'border-slate-800' : 'border-slate-200'} pb-2 overflow-x-auto no-scrollbar`}>
         {/* Tab 1: Giao diện Theme */}
         <button
           onClick={() => setActiveTab('theme')}
@@ -526,13 +526,17 @@ export default function Settings({ onNavigate }) {
               </div>
 
               {showDeleteConfirm && (
-                <div className="p-4 rounded-2xl bg-rose-950/30 border border-rose-500/40 space-y-3">
-                  <p className="text-xs text-rose-200 font-semibold leading-relaxed">
-                    Cảnh báo: Thao tác này không thể hoàn tác. Tài khoản <span className="font-mono font-bold text-white">{user?.account}</span> sẽ bị xóa vĩnh viễn. Vui lòng nhập mật khẩu hiện tại để xác nhận:
+                <div className={`p-4 rounded-2xl border space-y-3 ${
+                  isDark ? 'bg-rose-950/30 border-rose-500/40' : 'bg-rose-50 border-rose-300'
+                }`}>
+                  <p className={`text-xs font-semibold leading-relaxed ${isDark ? 'text-rose-200' : 'text-rose-900'}`}>
+                    Cảnh báo: Thao tác này không thể hoàn tác. Tài khoản <span className={`font-mono font-bold ${isDark ? 'text-white' : 'text-rose-950'}`}>{user?.account}</span> sẽ bị xóa vĩnh viễn và gỡ quyền truy cập khỏi thiết bị (dữ liệu phần cứng trạm của Đại lý vẫn được bảo toàn an toàn). Vui lòng nhập mật khẩu hiện tại để xác nhận:
                   </p>
 
                   {deleteError && (
-                    <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-semibold flex items-center gap-2">
+                    <div className={`p-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+                      isDark ? 'bg-rose-500/15 border-rose-500/40 text-rose-300' : 'bg-white border-rose-300 text-rose-700'
+                    }`}>
                       <AlertCircle className="w-4 h-4 shrink-0" />
                       <span>{deleteError}</span>
                     </div>
@@ -543,7 +547,9 @@ export default function Settings({ onNavigate }) {
                     value={deletePassword}
                     onChange={(e) => setDeletePassword(e.target.value)}
                     placeholder="Nhập mật khẩu hiện tại của bạn..."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-rose-500/40 text-white text-xs focus:outline-none focus:border-rose-400"
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:border-rose-500 ${
+                      isDark ? 'bg-slate-950 border-rose-500/40 text-white placeholder-slate-500' : 'bg-white border-rose-300 text-slate-900 placeholder-slate-400'
+                    }`}
                   />
 
                   <div className="flex items-center justify-end gap-2 pt-1">

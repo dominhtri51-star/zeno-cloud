@@ -1,17 +1,33 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Shield, Lock, Smartphone, HardDrive, Mail, ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react';
 import { authService } from '../services/api';
+import { pushBackHandler } from '../platform/nativeLifecycle';
 
 export default function PrivacyPolicy({ onBack }) {
   const [identifier, setIdentifier] = useState('');
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState({ type: '', text: '' });
+
+  useEffect(() => {
+    if (!onBack) return undefined;
+    return pushBackHandler(() => {
+      onBack();
+      return true;
+    });
+  }, [onBack]);
+
   return (
-    <div className="min-h-screen bg-[#070b14] text-slate-100 font-['Plus_Jakarta_Sans',sans-serif] py-10 px-4 sm:px-6 max-w-4xl mx-auto">
+    <div
+      className="min-h-screen bg-[#070b14] text-slate-100 font-['Plus_Jakarta_Sans',sans-serif] px-4 sm:px-6 max-w-4xl mx-auto safe-area-left safe-area-right"
+      style={{
+        paddingTop: 'max(env(safe-area-inset-top, 0px), 1.25rem)',
+        paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 2.5rem)'
+      }}
+    >
       
       {/* Header */}
-      <div className="flex items-center justify-between mb-8 pb-4 border-b border-slate-800">
+      <div className="flex items-center justify-between gap-3 mb-6 pb-4 border-b border-slate-800">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-400 flex items-center justify-center text-slate-950 font-black text-lg shadow-lg shadow-emerald-500/30">
             ☀️

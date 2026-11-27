@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, X, RefreshCw, Loader2, CheckCircle2, AlertTriangle, Clock, BatteryCharging } from 'lucide-react';
 import api from '../services/api';
 import { SCREENS, TOU_ROWS, LITHIUM_CAN_PYLON } from './inverterSettingsSpec';
+import { pushBackHandler } from '../platform/nativeLifecycle';
 
 /**
  * Cài đặt biến tần — giao diện theo màn hình cài đặt trên máy (LCD).
@@ -581,12 +582,30 @@ export default function InverterSettingsModal({ station, isOpen, onClose, readOn
   const current = useMemo(() => SCREENS.find(s => s.id === screen) || null, [screen]);
   const changedCount = Object.keys(edits).filter(isChanged).length;
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    return pushBackHandler(() => {
+      if (screen) {
+        setScreen(null);
+        return true;
+      }
+      if (onClose) onClose();
+      return true;
+    });
+  }, [isOpen, screen, onClose]);
+
   if (!isOpen) return null;
   return (
     <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
-      <div className="relative w-full sm:max-w-4xl max-h-[96vh] flex flex-col rounded-t-2xl sm:rounded-2xl overflow-hidden bg-[#0d1117] border border-slate-700" onClick={e => e.stopPropagation()}>
+      <div
+        className="relative w-full sm:max-w-4xl max-h-[calc(100dvh-max(env(safe-area-inset-top,0px),0.75rem))] sm:max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-2xl overflow-hidden bg-[#0d1117] border border-slate-700 safe-bottom-pb animate-sheet-up"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className="pt-2 pb-0.5 sm:hidden flex justify-center shrink-0">
+          <div className="w-10 h-1 rounded-full bg-slate-700" />
+        </div>
         {/* thanh thông tin */}
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-800">
+        <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-800 shrink-0">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <div className="text-white font-bold truncate">Cài đặt biến tần {deviceName && `· ${deviceName}`}</div>
@@ -617,7 +636,7 @@ export default function InverterSettingsModal({ station, isOpen, onClose, readOn
         </div>
 
         {/* màn hình kiểu LCD */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-5 bg-[#0d1117]">
+        <div className="flex-1 overflow-y-auto ios-scroll p-3 sm:p-5 bg-[#0d1117]">
           <div className="rounded-lg bg-gradient-to-b from-[#6b7486] to-[#555e70] shadow-inner p-4 sm:p-6 min-h-[420px] relative">
             <div className="flex items-center justify-center relative mb-4">
               <h2 className="text-lg sm:text-xl text-white font-medium">{current ? current.title : 'Cài đặt'}</h2>

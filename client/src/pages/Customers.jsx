@@ -1,12 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { Users, UserPlus, Search, KeyRound, Trash2, Edit3, Shield, Mail, Phone, RefreshCw, UserCheck } from 'lucide-react';
 import { customerService } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import CreateCustomerModal from '../components/CreateCustomerModal';
-import ResetPasswordModal from '../components/ResetPasswordModal';
-import AssignTechnicianCodeModal from '../components/AssignTechnicianCodeModal';
-import SafeDeleteModal from '../components/SafeDeleteModal';
+
+const CreateCustomerModal = lazy(() => import('../components/CreateCustomerModal'));
+const ResetPasswordModal = lazy(() => import('../components/ResetPasswordModal'));
+const AssignTechnicianCodeModal = lazy(() => import('../components/AssignTechnicianCodeModal'));
+const SafeDeleteModal = lazy(() => import('../components/SafeDeleteModal'));
 
 export default function Customers() {
   const { user } = useAuth();
@@ -171,8 +172,105 @@ export default function Customers() {
         </div>
       </div>
 
-      {/* Customers Table */}
-      <div className={`${isDark ? 'bg-[#0b101e] border-slate-800/90' : 'bg-white border-slate-200 shadow-sm'} border rounded-2xl overflow-hidden shadow-xl transition-colors duration-300`}>
+      {/* Mobile Adaptive Cards (hiển thị gọn gàng trên iPhone / Android không cần cuộn ngang) */}
+      <div className="md:hidden space-y-3">
+        {loading ? (
+          <div className={`p-6 rounded-2xl border text-center text-xs ${isDark ? 'bg-[#0b101e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'}`}>
+            Đang tải danh sách tài khoản...
+          </div>
+        ) : filteredCustomers.length === 0 ? (
+          <div className={`p-6 rounded-2xl border text-center text-xs ${isDark ? 'bg-[#0b101e] border-slate-800 text-slate-400' : 'bg-white border-slate-200 text-slate-500'}`}>
+            Không tìm thấy tài khoản nào phù hợp với bộ lọc.
+          </div>
+        ) : (
+          filteredCustomers.map((c) => (
+            <div
+              key={c.userId || c.account}
+              className={`p-4 rounded-2xl border space-y-3 ${isDark ? 'bg-[#0b101e] border-slate-800/90' : 'bg-white border-slate-200 shadow-sm'}`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className={`font-extrabold text-sm truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                    {c.userName || c.account}
+                  </div>
+                  <div className="text-xs font-mono text-cyan-500 truncate">@{c.account}</div>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-lg font-bold text-[10px] shrink-0 border ${
+                    c.userType === 2
+                      ? isDark ? 'bg-amber-500/10 text-amber-400 border-amber-500/20' : 'bg-amber-50 text-amber-700 border-amber-200'
+                      : c.userType === 1
+                        ? isDark ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20' : 'bg-cyan-50 text-cyan-700 border-cyan-200'
+                        : isDark ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  }`}
+                >
+                  {c.userType === 1 ? 'Master' : c.userType === 2 ? 'Đại Lý' : 'Chủ Nhà'}
+                </span>
+              </div>
+
+              <div className={`grid grid-cols-1 gap-1 text-xs ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                <div className="flex items-center gap-1.5 truncate">
+                  <Mail className="w-3.5 h-3.5 opacity-60 shrink-0" />
+                  <span className="truncate">{c.email || 'Chưa liên kết email'}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Phone className="w-3.5 h-3.5 opacity-60 shrink-0" />
+                  <span>{c.cellphone || 'Chưa liên kết SĐT'}</span>
+                </div>
+              </div>
+
+              <div className={`pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                <span className={`text-[11px] font-mono font-bold ${isDark ? 'text-cyan-400' : 'text-cyan-700'}`}>
+                  {c.devices?.length ? `⚡ ${c.devices.length} Inverter` : c.stationCount ? `🏢 ${c.stationCount} trạm` : '0 thiết bị'}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {isMaster && c.userType !== 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSyncCloud(c)}
+                      disabled={syncingAccounts[c.account]}
+                      className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer ${
+                        isDark ? 'bg-slate-800 border-slate-700 text-emerald-400' : 'bg-slate-100 border-slate-200 text-emerald-700'
+                      }`}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${syncingAccounts[c.account] ? 'animate-spin' : ''}`} />
+                      <span>Đồng bộ</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCustomer(c);
+                      setIsResetPwdOpen(true);
+                    }}
+                    className={`p-2 rounded-lg border cursor-pointer ${
+                      isDark ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-100 border-slate-200 text-slate-700'
+                    }`}
+                    aria-label="Đặt lại mật khẩu"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                  </button>
+                  {isMaster && c.userType !== 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteClick(c)}
+                      className={`p-2 rounded-lg border cursor-pointer ${
+                        isDark ? 'bg-slate-800 border-slate-700 text-rose-400' : 'bg-slate-100 border-slate-200 text-rose-600'
+                      }`}
+                      aria-label="Xóa tài khoản"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Customers Table */}
+      <div className={`hidden md:block ${isDark ? 'bg-[#0b101e] border-slate-800/90' : 'bg-white border-slate-200 shadow-sm'} border rounded-2xl overflow-hidden shadow-xl transition-colors duration-300`}>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs min-w-[1100px]">
             <thead className={`${isDark ? 'bg-slate-900/90 text-slate-400 border-slate-800' : 'bg-slate-50 text-slate-600 border-slate-200'} uppercase text-[10px] font-bold tracking-wider border-b`}>
@@ -340,46 +438,62 @@ export default function Customers() {
       </div>
 
       {/* Modal Cấp Tài Khoản */}
-      <CreateCustomerModal
-        isOpen={isCreateOpen}
-        onClose={() => setIsCreateOpen(false)}
-        onSuccess={loadData}
-      />
+      {isCreateOpen && (
+        <Suspense fallback={null}>
+          <CreateCustomerModal
+            isOpen={isCreateOpen}
+            onClose={() => setIsCreateOpen(false)}
+            onSuccess={loadData}
+          />
+        </Suspense>
+      )}
 
       {/* Modal Đặt Lại Mật Khẩu */}
-      <ResetPasswordModal
-        isOpen={isResetPwdOpen}
-        customer={selectedCustomer}
-        onClose={() => {
-          setIsResetPwdOpen(false);
-          setSelectedCustomer(null);
-        }}
-        onSuccess={loadData}
-      />
+      {isResetPwdOpen && (
+        <Suspense fallback={null}>
+          <ResetPasswordModal
+            isOpen={isResetPwdOpen}
+            customer={selectedCustomer}
+            onClose={() => {
+              setIsResetPwdOpen(false);
+              setSelectedCustomer(null);
+            }}
+            onSuccess={loadData}
+          />
+        </Suspense>
+      )}
 
       {/* Modal Cấp / Đổi Mã Kỹ Thuật Viên Cho Từng Tài Khoản Thợ */}
-      <AssignTechnicianCodeModal
-        isOpen={isAssignTechCodeOpen}
-        customer={selectedTechForCode}
-        onClose={() => {
-          setIsAssignTechCodeOpen(false);
-          setSelectedTechForCode(null);
-        }}
-        onSuccess={loadData}
-      />
+      {isAssignTechCodeOpen && (
+        <Suspense fallback={null}>
+          <AssignTechnicianCodeModal
+            isOpen={isAssignTechCodeOpen}
+            customer={selectedTechForCode}
+            onClose={() => {
+              setIsAssignTechCodeOpen(false);
+              setSelectedTechForCode(null);
+            }}
+            onSuccess={loadData}
+          />
+        </Suspense>
+      )}
 
-      {/* 🔒 Modal Xóa Tài Khoản An Toàn (Yêu cầu mật khẩu sungo123) */}
-      <SafeDeleteModal
-        isOpen={isSafeDeleteOpen}
-        onClose={() => setIsSafeDeleteOpen(false)}
-        onConfirm={handleExecuteSafeDelete}
-        title="Xác Nhận Xóa Tài Khoản"
-        itemName={customerToDelete?.userName || customerToDelete?.account}
-        itemId={customerToDelete?.userId || customerToDelete?.account}
-        itemType="customer"
-        isMaster={true}
-        isDealer={false}
-      />
+      {/* 🔒 Modal Xóa Tài Khoản An Toàn */}
+      {isSafeDeleteOpen && (
+        <Suspense fallback={null}>
+          <SafeDeleteModal
+            isOpen={isSafeDeleteOpen}
+            onClose={() => setIsSafeDeleteOpen(false)}
+            onConfirm={handleExecuteSafeDelete}
+            title="Xác Nhận Xóa Tài Khoản"
+            itemName={customerToDelete?.userName || customerToDelete?.account}
+            itemId={customerToDelete?.userId || customerToDelete?.account}
+            itemType="customer"
+            isMaster={true}
+            isDealer={false}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

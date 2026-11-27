@@ -1,15 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { authService } from '../services/api';
-import { Capacitor } from '@capacitor/core';
 import { 
-  Sun, Lock, User, Shield, AlertCircle, ArrowRight, Zap, 
-  CheckCircle2, Crown, Wrench, Home, Eye, EyeOff, Sparkles, 
-  Mail, Phone, Cpu, Check, HelpCircle, ArrowLeft, MessageSquare, KeyRound,
-  Info, Scan, ChevronDown, QrCode, Download
+  Lock, User, Shield, AlertCircle, 
+  CheckCircle2, Eye, EyeOff, 
+  ArrowLeft, QrCode, Download
 } from 'lucide-react';
-import DownloadAppModal from '../components/DownloadAppModal';
-import { canShowAndroidApkPromo } from '../utils/platform';
+import { canShowAndroidApkPromo, isPreviewSandboxAllowed } from '../utils/platform';
+
+const DownloadAppModal = lazy(() => import('../components/DownloadAppModal'));
 
 // Tiện ích mã hóa & giải mã an toàn cho mật khẩu lưu trữ trong LocalStorage
 const encodePass = (pass) => {
@@ -29,8 +28,9 @@ const decodePass = (encoded) => {
 };
 
 export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
-  const { login, register, loading } = useAuth();
+  const { login, loginDemo, loading } = useAuth();
   const showApkPromo = canShowAndroidApkPromo();
+  const showPreviewSandbox = isPreviewSandboxAllowed();
 
   // Đảm bảo nền của body & html luôn là màu tối đồng bộ trên cả mobile và desktop
   useEffect(() => {
@@ -270,7 +270,7 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
 
     const res = await login({ account: trimmedAcc, password: trimmedPass });
     if (res.success) {
-      if (onLoginSuccess) onLoginSuccess();
+      if (onLoginSuccess) onLoginSuccess(res.user);
     } else {
       setLoginError(res.message || 'Tài khoản hoặc mật khẩu không chính xác');
     }
@@ -397,10 +397,10 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
 
   return (
     <div 
-      className="min-h-screen w-full bg-[#0d1117] flex flex-col items-center justify-start sm:justify-center p-3 sm:p-6 relative overflow-y-auto font-['Plus_Jakarta_Sans',sans-serif]"
+      className="min-h-screen w-full bg-[#0d1117] flex flex-col items-center justify-start sm:justify-center p-3 sm:p-6 relative overflow-x-hidden overflow-y-auto ios-scroll font-['Plus_Jakarta_Sans',sans-serif] safe-area-left safe-area-right"
       style={{
         paddingTop: 'max(env(safe-area-inset-top, 0px), 1rem)',
-        paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 1rem)'
+        paddingBottom: 'max(env(safe-area-inset-bottom, 0px), 1.25rem)'
       }}
     >
       {/* Glow Backdrops */}
@@ -534,11 +534,39 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
                 <button
                   type="submit"
                   disabled={loading || autoLoginAttempting}
-                  className="w-full py-3.5 rounded-full bg-[#00d084] hover:bg-[#00b875] text-[#0d1117] font-black text-base shadow-lg shadow-[#00d084]/20 transition duration-200 mt-2 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  className="w-full py-3.5 rounded-full bg-[#00d084] hover:bg-[#00b875] text-[#0d1117] font-black text-base shadow-lg shadow-[#00d084]/20 transition duration-200 mt-2 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 active:scale-[0.99]"
                 >
                   {autoLoginAttempting ? 'Đang Đăng Nhập...' : loading ? 'Đang Đăng Nhập...' : 'Đăng nhập'}
                 </button>
               </form>
+
+              {/* Thanh Xem Trước Giao Diện An Toàn (CHỈ hiện trên môi trường Dev / Preview, tự ẩn trên bản Production) */}
+              {showPreviewSandbox && (
+                <div className="pt-3 mt-2 border-t border-slate-800/90 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] text-emerald-400 font-bold">
+                    <span>🛡️ Xem thử giao diện an toàn (0 lệnh biến tần thật)</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { key: 'enduser', label: 'Chủ Nhà' },
+                      { key: 'dealer', label: 'Đại Lý' },
+                      { key: 'master', label: 'Master' }
+                    ].map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={async () => {
+                          const res = await loginDemo(item.key);
+                          if (res?.success && onLoginSuccess) onLoginSuccess(res.user);
+                        }}
+                        className="py-2 px-2 rounded-xl bg-slate-800/90 hover:bg-emerald-500/20 hover:border-emerald-500/50 border border-slate-700 text-slate-200 text-xs font-bold transition active:scale-95 cursor-pointer"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -934,10 +962,14 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
           </div>
         )}
 
-        <DownloadAppModal 
-          isOpen={showDownloadModal} 
-          onClose={() => setShowDownloadModal(false)} 
-        />
+        {showApkPromo && showDownloadModal && (
+          <Suspense fallback={null}>
+            <DownloadAppModal 
+              isOpen={showDownloadModal} 
+              onClose={() => setShowDownloadModal(false)} 
+            />
+          </Suspense>
+        )}
 
         {/* Footer Note */}
         <div className="text-center mt-3 text-[11px] text-slate-500 flex flex-col items-center justify-center gap-1">

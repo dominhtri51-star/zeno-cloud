@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { pushBackHandler } from '../platform/nativeLifecycle';
 import { 
   Sun, 
   Zap, 
@@ -49,6 +50,14 @@ export default function InteractiveTopology({
 }) {
   const { isDark } = useTheme();
   const [activeModal, setActiveModal] = useState(null); // 'solar' | 'grid' | 'battery' | 'backup' | 'load' | null
+
+  useEffect(() => {
+    if (!activeModal) return undefined;
+    return pushBackHandler(() => {
+      setActiveModal(null);
+      return true;
+    });
+  }, [activeModal]);
 
   // null = không có dữ liệu từ Inverter -> hiển thị "--" (KHÔNG tự bịa số)
   const has = (v) => v !== null && v !== undefined && v !== '' && !Number.isNaN(Number(v));
@@ -347,13 +356,14 @@ export default function InteractiveTopology({
       {/* ========================================================================= */}
       {activeModal && (
         <div 
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-md animate-[fadeIn_0.2s_ease-out]"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/75 backdrop-blur-md animate-[fadeIn_0.2s_ease-out]"
           onClick={() => setActiveModal(null)}
         >
           <div 
-            className={`relative w-full max-w-md ${isDark ? 'bg-[#0d1527] border-slate-700/80 text-white shadow-cyan-950/40' : 'bg-white border-slate-200 text-slate-900 shadow-2xl'} rounded-3xl p-5 sm:p-6 border shadow-2xl transition-all duration-300 max-h-[90vh] overflow-y-auto`}
+            className={`relative w-full sm:max-w-md ${isDark ? 'bg-[#0d1527] border-slate-700/80 text-white shadow-cyan-950/40' : 'bg-white border-slate-200 text-slate-900 shadow-2xl'} rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 border shadow-2xl transition-all duration-300 max-h-[88dvh] overflow-y-auto ios-scroll safe-bottom-pb animate-sheet-up`}
             onClick={e => e.stopPropagation()}
           >
+            <div className={`w-10 h-1 rounded-full mx-auto mb-3 sm:hidden ${isDark ? 'bg-slate-700' : 'bg-slate-300'}`} />
             {/* Nút Đóng Modal (X) */}
             <button 
               onClick={() => setActiveModal(null)}

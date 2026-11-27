@@ -3,18 +3,36 @@
 @tailwind utilities;
 
 @layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior-x: none;
+  }
+
   body {
     @apply min-h-screen overflow-x-hidden transition-colors duration-300;
+    overscroll-behavior-y: none;
   }
+
   body.dark, html.dark body {
     @apply bg-[#070b14] text-slate-100;
   }
+
   body.light, html.light body {
     @apply bg-slate-100 text-slate-800;
   }
+
+  /* Ngăn iOS Safari / WKWebView tự động phóng to giật khung hình khi chạm ô nhập liệu (< 16px) */
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
 }
 
-/* Light & Dark Global Theme Variables */
+/* Light & Dark Global Theme Variables & iOS Safe Area Insets */
 :root {
   --bg-main: #070b14;
   --bg-card: #0b101e;
@@ -32,6 +50,10 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
+.safe-header-pt {
+  padding-top: max(env(safe-area-inset-top, 0px), 0.5rem);
+}
+
 .safe-area-bottom, .safe-bottom-pb {
   padding-bottom: max(env(safe-area-inset-bottom, 0px), 0.5rem);
 }
@@ -44,6 +66,21 @@
   padding-right: max(env(safe-area-inset-right, 0px), 0px);
 }
 
+/* Chẩn hóa vùng cuộn mượt chuẩn iOS */
+.ios-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+/* Ẩn thanh cuộn ngang cho dải nút lọc trên điện thoại nhưng vẫn vuốt mượt */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 html.light, body.light {
   --bg-main: #f1f5f9;
   --bg-card: #ffffff;
@@ -53,31 +90,33 @@ html.light, body.light {
   --text-muted: #64748b;
 }
 
-/* Custom Scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-html.dark ::-webkit-scrollbar-track {
-  background: #0f172a;
-}
-html.dark ::-webkit-scrollbar-thumb {
-  background: #334155;
-  border-radius: 9999px;
-}
-html.dark ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
-}
+/* Custom Scrollbars (Desktop) */
+@media (min-width: 768px) {
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  html.dark ::-webkit-scrollbar-track {
+    background: #0f172a;
+  }
+  html.dark ::-webkit-scrollbar-thumb {
+    background: #334155;
+    border-radius: 9999px;
+  }
+  html.dark ::-webkit-scrollbar-thumb:hover {
+    background: #475569;
+  }
 
-html.light ::-webkit-scrollbar-track {
-  background: #f1f5f9;
-}
-html.light ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
-  border-radius: 9999px;
-}
-html.light ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  html.light ::-webkit-scrollbar-track {
+    background: #f1f5f9;
+  }
+  html.light ::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 9999px;
+  }
+  html.light ::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+  }
 }
 
 /* Pulse Glow & Flow Animations */
@@ -89,6 +128,27 @@ html.light ::-webkit-scrollbar-thumb:hover {
 .animate-flow {
   stroke-dasharray: 6 6;
   animation: flowPulse 1.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-flow {
+    animation: none;
+  }
+}
+
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-sheet-up {
+  animation: sheetSlideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .glass-card {
@@ -117,4 +177,3 @@ html.light .glass-card-hover:hover {
   box-shadow: 0 14px 30px -5px rgba(0, 0, 0, 0.1);
   transform: translateY(-2px);
 }
-

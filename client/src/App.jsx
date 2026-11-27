@@ -1,31 +1,40 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider, useTheme } from './contexts/ThemeContext';
-import Navbar from './components/Navbar';
-import Sidebar from './components/Sidebar';
-import BottomNav from './components/BottomNav';
-import SecurityPhoneModal from './components/SecurityPhoneModal';
-import Dashboard from './pages/Dashboard';
-import Customers from './pages/Customers';
-import EndUsers from './pages/EndUsers';
-import Stations from './pages/Stations';
-import Alarms from './pages/Alarms';
-import PublicRegister from './pages/PublicRegister';
-import Settings from './pages/Settings';
-import Login from './pages/Login';
-import PrivacyPolicy from './pages/PrivacyPolicy';
-import DownloadPage from './pages/DownloadPage';
 import ErrorBoundary from './components/ErrorBoundary';
+import AppShell from './layouts/AppShell';
+import { PageLoadingFallback } from './components/ui/StateViews';
+import { canShowAndroidApkPromo } from './utils/platform';
+import {
+  hideNativeSplashSafely,
+  useAndroidBackNavigation
+} from './platform/nativeLifecycle';
+
+// Route-based Code Splitting (React.lazy): chỉ tải đúng màn hình người dùng đang mở
+const Login = lazy(() => import('./pages/Login'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Stations = lazy(() => import('./pages/Stations'));
+const Alarms = lazy(() => import('./pages/Alarms'));
+const Settings = lazy(() => import('./pages/Settings'));
+const Customers = lazy(() => import('./pages/Customers'));
+const EndUsers = lazy(() => import('./pages/EndUsers'));
+const PublicRegister = lazy(() => import('./pages/PublicRegister'));
+const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
+const DownloadPage = lazy(() => import('./pages/DownloadPage'));
+const SecurityPhoneModal = lazy(() => import('./components/SecurityPhoneModal'));
 
 function MainApp() {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, user, mode } = useAuth();
   const { isDark } = useTheme();
   const [currentPage, setCurrentPage] = useState(() => {
     if (typeof window !== 'undefined') {
       if (window.location.pathname.startsWith('/privacy') || window.location.hash.includes('privacy')) {
         return 'privacy';
       }
-      if (window.location.pathname === '/download' || window.location.hash.includes('download')) {
+      if (
+        canShowAndroidApkPromo() &&
+        (window.location.pathname === '/download' || window.location.hash.includes('download'))
+      ) {
         return 'download';
       }
     }
@@ -37,15 +46,20 @@ function MainApp() {
     fleetConfig: null
   });
   const [showSecurityPhoneModal, setShowSecurityPhoneModal] = useState(false);
-  const [endUsersPreset, setEndUsersPreset] = useState(null); // trạm được chọn sẵn khi mở trang Người dùng cuối
+  const [endUsersPreset, setEndUsersPreset] = useState(null);
   const [currentUser, setCurrentUser] = useState(user);
 
   const userType = Number(currentUser?.userType || user?.userType || 3);
 
-  // Hiển thị Popup bổ sung số điện thoại bảo mật khi người dùng cuối vào app lần đầu tiên
+  // Ẩn màn hình chờ Native mượt mà sau khi giao diện khởi tạo xong
+  useEffect(() => {
+    hideNativeSplashSafely();
+  }, []);
+
+  // Hiển thị Popup bổ sung số điện thoại bảo mật khi người dùng cuối vào app thật lần đầu tiên
   useEffect(() => {
     setCurrentUser(user);
-    if (isAuthenticated && user) {
+    if (isAuthenticated && user && mode !== 'DEMO') {
       const isEndUser = Number(user.userType || 3) === 3;
       const hasPhone = Boolean(user.cellphone && String(user.cellphone).trim().length >= 9);
       const isDismissed = localStorage.getItem(`phone_prompt_done_${user.account}`) === 'true';
@@ -57,17 +71,16 @@ function MainApp() {
         return () => clearTimeout(timer);
       }
     }
-  }, [isAuthenticated, user]);
+    return undefined;
+  }, [isAuthenticated, user, mode]);
 
   // Route Guard: Tự động chặn và chuyển hướng nếu không có quyền
   useEffect(() => {
     if (userType === 3) {
-      // Chủ nhà chỉ được xem dashboard, stations, alarms, settings
       if (['customers', 'public-register', 'end-users'].includes(currentPage)) {
         setCurrentPage('dashboard');
       }
     } else if (userType === 2) {
-      // Thợ kỹ thuật chỉ được xem dashboard, stations, customers, alarms, settings
       if (['public-register'].includes(currentPage)) {
         setCurrentPage('stations');
       }
@@ -77,16 +90,21 @@ function MainApp() {
   const handleSelectDevice = (stationId, deviceId, fleetConfig = null) => {
     setSelectedDeviceContext({ stationId, deviceId, fleetConfig });
     setCurrentPage('dashboard');
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleNavigate = (page, context = null) => {
-    // Kiểm tra quyền chuyển trang
+    if (page === 'login') {
+      setCurrentPage('dashboard');
+      return;
+    }
     if (userType === 3 && ['customers', 'public-register', 'end-users'].includes(page)) {
       return;
     }
     if (page === 'end-users') {
       setEndUsersPreset(context?.presetStationId || null);
       setCurrentPage(page);
+      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
     if (userType === 2 && ['public-register'].includes(page)) {
@@ -96,93 +114,116 @@ function MainApp() {
     if (context && (context.stationId || context.fleetConfig)) {
       setSelectedDeviceContext(context);
     } else if (!context && page === 'dashboard') {
-      // Khi bấm vào Dashboard từ menu, reset về mặc định trạm đầu tiên máy đầu tiên
       setSelectedDeviceContext({ stationId: null, deviceId: null, fleetConfig: null });
     }
     setCurrentPage(page);
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // If user opens the public self-registration page directly
+  // Xử lý nút Back cứng trên Android
+  useAndroidBackNavigation({
+    currentPage,
+    isAuthenticated,
+    onNavigate: handleNavigate
+  });
+
+  // Trang cổng tự đăng ký công khai
   if (currentPage === 'public-register') {
     return (
-      <div className={`min-h-screen ${isDark ? 'bg-[#070b14] text-slate-100' : 'bg-slate-100 text-slate-900'} flex flex-col font-['Plus_Jakarta_Sans',sans-serif]`}>
-        <PublicRegister onBackToDashboard={isAuthenticated ? () => setCurrentPage('stations') : null} />
+      <div
+        className={`min-h-screen safe-header-pt safe-bottom-pb ${
+          isDark ? 'bg-[#070b14] text-slate-100' : 'bg-slate-100 text-slate-900'
+        } flex flex-col font-['Plus_Jakarta_Sans',sans-serif]`}
+      >
+        <Suspense fallback={<PageLoadingFallback label="Đang tải cổng đăng ký..." />}>
+          <PublicRegister
+            onBackToDashboard={isAuthenticated ? () => setCurrentPage('stations') : null}
+          />
+        </Suspense>
       </div>
     );
   }
 
-  // If user opens the public privacy policy page directly or from Settings
+  // Trang chính sách quyền riêng tư công khai (hoặc mở từ Cài đặt)
   if (currentPage === 'privacy') {
     return (
-      <PrivacyPolicy onBack={() => {
-        if (typeof window !== 'undefined' && window.location.pathname.startsWith('/privacy')) {
-          window.history.pushState({}, '', '/');
-        }
-        setCurrentPage(isAuthenticated ? 'settings' : 'login');
-      }} />
+      <Suspense fallback={<PageLoadingFallback label="Đang tải chính sách quyền riêng tư..." />}>
+        <PrivacyPolicy
+          onBack={() => {
+            if (typeof window !== 'undefined' && window.location.pathname.startsWith('/privacy')) {
+              window.history.pushState({}, '', '/');
+            }
+            setCurrentPage(isAuthenticated ? 'settings' : 'dashboard');
+          }}
+        />
+      </Suspense>
     );
   }
 
-  // If user opens the public download page directly
-  if (currentPage === 'download') {
+  // Trang tải APK công khai (chỉ dành cho Web PC / Android)
+  if (currentPage === 'download' && canShowAndroidApkPromo()) {
     return (
-      <DownloadPage onBackToHome={() => {
-        if (typeof window !== 'undefined') window.history.pushState({}, '', '/');
-        setCurrentPage(isAuthenticated ? 'stations' : 'login');
-      }} />
+      <Suspense fallback={<PageLoadingFallback label="Đang tải trang cài đặt..." />}>
+        <DownloadPage
+          onBackToHome={() => {
+            if (typeof window !== 'undefined') window.history.pushState({}, '', '/');
+            setCurrentPage(isAuthenticated ? 'stations' : 'dashboard');
+          }}
+        />
+      </Suspense>
     );
   }
 
-  // If not logged in, show login
+  // Màn hình đăng nhập khi chưa xác thực
   if (!isAuthenticated) {
-    return <Login onLoginSuccess={() => setCurrentPage('stations')} onNavigateToPrivacy={() => setCurrentPage('privacy')} />;
+    return (
+      <Suspense fallback={<PageLoadingFallback label="Đang khởi tạo Zeno Solar..." />}>
+        <Login
+          onLoginSuccess={(loggedInUser) => {
+            const roleType = Number(loggedInUser?.userType || 3);
+            setCurrentPage(roleType === 3 ? 'dashboard' : 'stations');
+          }}
+          onNavigateToPrivacy={() => setCurrentPage('privacy')}
+        />
+      </Suspense>
+    );
   }
 
   return (
-    <div className={`min-h-screen ${isDark ? 'bg-[#070b14] text-slate-100' : 'bg-slate-100 text-slate-900'} flex flex-col selection:bg-cyan-500 selection:text-white font-['Plus_Jakarta_Sans',sans-serif] transition-colors duration-300`}>
-      {/* Top Navigation */}
-      <Navbar onNavigate={handleNavigate} currentPage={currentPage} />
+    <AppShell currentPage={currentPage} onNavigate={handleNavigate}>
+      <Suspense fallback={<PageLoadingFallback />}>
+        {currentPage === 'stations' && (
+          <Stations onNavigate={handleNavigate} onSelectDevice={handleSelectDevice} />
+        )}
+        {currentPage === 'dashboard' && (
+          <Dashboard
+            initialStationId={selectedDeviceContext.stationId}
+            initialDeviceId={selectedDeviceContext.deviceId}
+            initialFleetConfig={selectedDeviceContext.fleetConfig}
+            onNavigate={handleNavigate}
+          />
+        )}
+        {currentPage === 'customers' && userType <= 2 && <Customers />}
+        {currentPage === 'end-users' && userType <= 2 && (
+          <EndUsers presetStationId={endUsersPreset} />
+        )}
+        {currentPage === 'alarms' && <Alarms />}
+        {currentPage === 'settings' && <Settings onNavigate={handleNavigate} />}
+      </Suspense>
 
-      <div className="flex flex-1 relative">
-        {/* Desktop Sidebar */}
-        <Sidebar currentPage={currentPage} onNavigate={handleNavigate} />
-
-        {/* Main Content Area */}
-        <main className="flex-1 p-3 sm:p-5 md:p-6 max-w-7xl mx-auto w-full pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-8">
-          {currentPage === 'stations' && (
-            <Stations 
-              onNavigate={handleNavigate} 
-              onSelectDevice={handleSelectDevice} 
-            />
-          )}
-          {currentPage === 'dashboard' && (
-            <Dashboard 
-              initialStationId={selectedDeviceContext.stationId}
-              initialDeviceId={selectedDeviceContext.deviceId}
-              initialFleetConfig={selectedDeviceContext.fleetConfig}
-              onNavigate={handleNavigate} 
-            />
-          )}
-          {currentPage === 'customers' && userType <= 2 && <Customers />}
-          {currentPage === 'end-users' && userType <= 2 && <EndUsers presetStationId={endUsersPreset} />}
-          {currentPage === 'alarms' && <Alarms />}
-          {currentPage === 'settings' && <Settings onNavigate={handleNavigate} />}
-        </main>
-      </div>
-
-      {/* Mobile Bottom Navigation Bar */}
-      <BottomNav currentPage={currentPage} onNavigate={handleNavigate} />
-
-      {/* Security Phone Modal Popup for End-Users */}
-      <SecurityPhoneModal 
-        user={currentUser || user}
-        isOpen={showSecurityPhoneModal}
-        onClose={() => setShowSecurityPhoneModal(false)}
-        onPhoneUpdated={(updatedUser) => {
-          setCurrentUser(updatedUser);
-        }}
-      />
-    </div>
+      {showSecurityPhoneModal && (
+        <Suspense fallback={null}>
+          <SecurityPhoneModal
+            user={currentUser || user}
+            isOpen={showSecurityPhoneModal}
+            onClose={() => setShowSecurityPhoneModal(false)}
+            onPhoneUpdated={(updatedUser) => {
+              setCurrentUser(updatedUser);
+            }}
+          />
+        </Suspense>
+      )}
+    </AppShell>
   );
 }
 

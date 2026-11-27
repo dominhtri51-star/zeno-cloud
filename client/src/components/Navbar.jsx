@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, lazy, Suspense } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import AvatarModal from './AvatarModal';
-import DownloadAppModal from './DownloadAppModal';
 import { canShowAndroidApkPromo } from '../utils/platform';
+
+const AvatarModal = lazy(() => import('./AvatarModal'));
+const DownloadAppModal = lazy(() => import('./DownloadAppModal'));
 import { 
   Sun, Moon, Shield, LogOut, Globe, UserCheck, Bell, Activity, Menu, X, 
   LayoutDashboard, Zap, Users, Layers, AlertTriangle, UserPlus, Settings,
@@ -292,18 +293,24 @@ export default function Navbar({ onNavigate, currentPage }) {
         </div>
       )}
 
-      {/* Modal Đổi Avatar Siêu Ngầu */}
-      <AvatarModal 
-        isOpen={isAvatarModalOpen} 
-        onClose={() => setIsAvatarModalOpen(false)} 
-      />
+      {/* Modal Đổi Avatar Siêu Ngầu (nạp động khi mở) */}
+      {isAvatarModalOpen && (
+        <Suspense fallback={null}>
+          <AvatarModal 
+            isOpen={isAvatarModalOpen} 
+            onClose={() => setIsAvatarModalOpen(false)} 
+          />
+        </Suspense>
+      )}
 
-      {/* Modal Tải Ứng Dụng Zeno Solar APK */}
-      {showApkPromo && (
-        <DownloadAppModal 
-          isOpen={isDownloadModalOpen} 
-          onClose={() => setIsDownloadModalOpen(false)} 
-        />
+      {/* Modal Tải Ứng Dụng Zeno Solar APK (chỉ nạp trên Web PC/Android, tách khỏi bundle iOS/Native) */}
+      {showApkPromo && isDownloadModalOpen && (
+        <Suspense fallback={null}>
+          <DownloadAppModal 
+            isOpen={isDownloadModalOpen} 
+            onClose={() => setIsDownloadModalOpen(false)} 
+          />
+        </Suspense>
       )}
     </>
   );

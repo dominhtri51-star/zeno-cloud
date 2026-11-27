@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { syncNativeStatusBar } from '../platform/nativeLifecycle';
 
 const ThemeContext = createContext();
 
@@ -40,10 +41,11 @@ export function ThemeProvider({ children }) {
     }
 
     try {
-      const metaTheme = document.querySelector('meta[name="theme-color"]');
-      if (metaTheme) {
-        metaTheme.setAttribute('content', t === 'light' ? '#f8fafc' : '#0d1117');
-      }
+      const bgHex = t === 'light' ? '#f1f5f9' : '#070b14';
+      body.style.backgroundColor = bgHex;
+      const appRoot = document.getElementById('root');
+      if (appRoot) appRoot.style.backgroundColor = bgHex;
+      syncNativeStatusBar(t === 'dark');
     } catch {
       // Ignore if document is not available
     }

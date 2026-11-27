@@ -2,6 +2,7 @@
   "appId": "com.zenosolar.app",
   "appName": "Zeno Solar",
   "webDir": "dist",
+  "backgroundColor": "#0d1117",
   "bundledWebRuntime": false,
   "server": {
     "androidScheme": "https"

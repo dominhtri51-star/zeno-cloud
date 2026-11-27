@@ -17,6 +17,16 @@ export const getBaseURL = () => {
   return '/api';
 };
 
+const defaultAdapter = axios.getAdapter(axios.defaults.adapter);
+
+export const isDemoToken = (token) => Boolean(token && String(token).startsWith('demo_token_'));
+
+export const isSafeReadOnlyGuard = () => {
+  if (typeof window === 'undefined') return false;
+  const token = localStorage.getItem('zeno_token') || '';
+  return isDemoToken(token) || localStorage.getItem('zeno_safe_readonly') === 'true';
+};
+
 const api = axios.create({
   baseURL: getBaseURL(),
   timeout: 60000,
@@ -25,12 +35,43 @@ const api = axios.create({
   }
 });
 
-// Interceptor đính kèm Token
-api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('zeno_token');
+// Interceptor đính kèm Token + Sandbox Demo An Toàn & Khóa Bảo Vệ Biến Tần Thật
+api.interceptors.request.use(async (config) => {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('zeno_token') : null;
   if (token) {
     config.headers['Authorization'] = `Bearer ${token}`;
   }
+
+  // 1. Nếu đang ở phiên Demo Sandbox => Xử lý cục bộ 100%, tuyệt đối không gọi ra ngoài
+  if (isDemoToken(token)) {
+    config.adapter = async (cfg) => {
+      const { handleDemoRequest } = await import('../core/demo/demoSandbox.js');
+      const data = await handleDemoRequest(cfg);
+      return {
+        data,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config: cfg
+      };
+    };
+    return config;
+  }
+
+  // 2. Khóa an toàn Read-Only khi bật cờ bảo vệ phần cứng trên môi trường phát triển
+  const method = String(config.method || 'get').toLowerCase();
+  const url = String(config.url || '');
+  const isDangerousWrite =
+    method !== 'get' &&
+    (/\/config\/|\/write|\/delete|\/reassign|\/share|\/unshare|\/reset-password/i.test(url) ||
+      (url.includes('/stations/settings') && method === 'post'));
+
+  if (isDangerousWrite && typeof window !== 'undefined' && localStorage.getItem('zeno_safe_readonly') === 'true') {
+    return Promise.reject(
+      new Error('🛡️ Đang bật Khóa An Toàn Giao Diện: Đã chặn gửi lệnh thay đổi cấu hình tới trạm biến tần thật.')
+    );
+  }
+
   return config;
 }, (error) => Promise.reject(error));
 

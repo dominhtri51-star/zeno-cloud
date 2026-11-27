@@ -102,8 +102,23 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const loginDemo = () => {
-    return login({ account: 'demo_dealer', password: 'demo_password' });
+  const loginDemo = async (roleKey = 'enduser') => {
+    setLoading(true);
+    try {
+      const { DEMO_ACCOUNTS } = await import('../core/demo/demoSandbox.js');
+      const chosen = DEMO_ACCOUNTS[roleKey] || DEMO_ACCOUNTS.enduser;
+      const { token: demoToken, ...demoUser } = chosen;
+      setUser(demoUser);
+      setToken(demoToken);
+      setMode('DEMO');
+      localStorage.setItem('zeno_user', JSON.stringify(demoUser));
+      localStorage.setItem('zeno_token', demoToken);
+      localStorage.setItem('zeno_mode', 'DEMO');
+      localStorage.removeItem('zeno_manual_logout');
+      return { success: true, user: demoUser, mode: 'DEMO' };
+    } finally {
+      setLoading(false);
+    }
   };
 
   const updateUser = (updatedFields) => {

@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "build:web": "vite build",
-    "build:ios": "vite build && npx cap sync ios",
-    "build:android": "vite build && npx cap sync android",
+    "build": "VITE_TARGET_PLATFORM=web vite build",
+    "build:web": "VITE_TARGET_PLATFORM=web vite build",
+    "build:ios": "VITE_TARGET_PLATFORM=ios vite build && rm -f dist/sw.js dist/play_store_feature_graphic_1024x500.png && npx cap sync ios",
+    "build:android": "VITE_TARGET_PLATFORM=android vite build && rm -f dist/sw.js && npx cap sync android",
     "sync:ios": "npx cap sync ios",
     "sync:android": "npx cap sync android",
     "preview": "vite preview"

@@ -13,7 +13,7 @@ import {
 let initialized = false;
 async function ensureInit() {
   if (!Capacitor.isNativePlatform()) {
-    throw new Error('Cấu hình Wi-Fi qua Bluetooth chỉ chạy trên app Zeno cài trên điện thoại (Android/iOS).');
+    throw new Error('Cấu hình Wi-Fi qua Bluetooth chỉ hoạt động trực tiếp trên ứng dụng di động Zeno Solar.');
   }
   if (!initialized) {
     await BleClient.initialize({ androidNeverForLocation: false });

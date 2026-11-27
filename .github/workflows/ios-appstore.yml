@@ -22,12 +22,11 @@ jobs:
           cache: "npm"
           cache-dependency-path: client/package-lock.json
 
-      - name: Build Frontend & Đồng bộ Capacitor iOS
+      - name: Build Frontend & Đồng bộ Capacitor iOS (iOS Clean Target)
         working-directory: client
         run: |
           npm ci
-          npm run build
-          npx cap sync ios
+          npm run build:ios
 
       - name: Chọn Xcode 16+ mới nhất
         run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer

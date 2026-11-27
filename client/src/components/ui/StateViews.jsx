@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { usePlatformState } from '../../utils/platform';
 
 /**
  * Thanh cảnh báo khi thiết bị mất mạng Internet thực sự.
@@ -69,6 +70,7 @@ export function OfflineBanner({ onRetry }) {
 export function DemoSafeBanner({ onSwitchRole }) {
   const { mode, user, loginDemo, logout } = useAuth();
   const { isDark } = useTheme();
+  const { previewPlatform, setPreviewPlatform } = usePlatformState();
   const [switching, setSwitching] = useState(false);
 
   if (mode !== 'DEMO') return null;
@@ -78,6 +80,11 @@ export function DemoSafeBanner({ onSwitchRole }) {
     { key: 'enduser', type: 3, label: 'Chủ Nhà' },
     { key: 'dealer', type: 2, label: 'Đại Lý' },
     { key: 'master', type: 1, label: 'Master' }
+  ];
+  const platforms = [
+    { id: 'ios', label: '🍎 iOS' },
+    { id: 'android', label: '🤖 Android' },
+    { id: 'web', label: '🌐 Web' }
   ];
 
   const handlePick = async (roleKey) => {
@@ -100,7 +107,23 @@ export function DemoSafeBanner({ onSwitchRole }) {
     >
       <div className="flex items-center gap-1.5 font-bold">
         <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-        <span>Demo An Toàn (Đã khóa lệnh biến tần thật)</span>
+        <span>Demo An Toàn</span>
+        <div className="inline-flex rounded-md bg-slate-900/80 border border-slate-700 p-0.5 gap-0.5 ml-1">
+          {platforms.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setPreviewPlatform(p.id)}
+              className={`px-1.5 py-0.5 rounded text-[10px] font-bold transition cursor-pointer ${
+                previewPlatform === p.id
+                  ? 'bg-cyan-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="flex items-center gap-1 flex-wrap">

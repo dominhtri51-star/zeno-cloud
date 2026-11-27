@@ -20,7 +20,10 @@ const Customers = lazy(() => import('./pages/Customers'));
 const EndUsers = lazy(() => import('./pages/EndUsers'));
 const PublicRegister = lazy(() => import('./pages/PublicRegister'));
 const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
-const DownloadPage = lazy(() => import('./pages/DownloadPage'));
+const DownloadPage =
+  import.meta.env.VITE_TARGET_PLATFORM === 'ios' || import.meta.env.VITE_TARGET_PLATFORM === 'android'
+    ? null
+    : lazy(() => import('./pages/DownloadPage'));
 const SecurityPhoneModal = lazy(() => import('./components/SecurityPhoneModal'));
 
 function MainApp() {
@@ -160,8 +163,14 @@ function MainApp() {
     );
   }
 
-  // Trang tải APK công khai (chỉ dành cho Web PC / Android)
-  if (currentPage === 'download' && canShowAndroidApkPromo()) {
+  // Trang tải APK công khai (chỉ dành cho Web PC / Android, cắt bỏ tĩnh khỏi iOS/Android Native)
+  if (
+    import.meta.env.VITE_TARGET_PLATFORM !== 'ios' &&
+    import.meta.env.VITE_TARGET_PLATFORM !== 'android' &&
+    currentPage === 'download' &&
+    canShowAndroidApkPromo() &&
+    DownloadPage
+  ) {
     return (
       <Suspense fallback={<PageLoadingFallback label="Đang tải trang cài đặt..." />}>
         <DownloadPage

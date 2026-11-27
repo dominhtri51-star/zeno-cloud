@@ -25,11 +25,8 @@ if [ -z "$TEAM_ID" ]; then
   exit 1
 fi
 
-echo "📦 [1/4] Build giao diện sản xuất Zeno Solar v1.2.0..."
-npm run build
-
-echo "🔄 [2/4] Đồng bộ Capacitor sang dự án iOS (kèm 5 plugin SwiftPM)..."
-npx cap sync ios
+echo "📦 [1/3] Build bản iOS sạch (loại bỏ hoàn toàn thành phần Web/APK) & đồng bộ Capacitor..."
+npm run build:ios
 
 BUILD_DIR="$SCRIPT_DIR/ios/build"
 ARCHIVE_PATH="$BUILD_DIR/ZenoSolar.xcarchive"

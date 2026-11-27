@@ -59,7 +59,7 @@ export default function PrivacyPolicy({ onBack }) {
           </h2>
           <p>
             Ứng dụng <strong>Zeno Solar</strong> (được phát triển và vận hành bởi SUNGO SOLAR VIỆT NAM) là nền tảng quản lý và giám sát hệ thống điện mặt trời, biến tần Inverter Hybrid và pin lưu trữ lithium BMS.
-            Chúng tôi cam kết bảo vệ tối đa quyền riêng tư và dữ liệu cá nhân của người dùng theo các tiêu chuẩn bảo mật quốc tế và quy định của Google Play & Apple App Store.
+            Chúng tôi cam kết bảo vệ tối đa quyền riêng tư và dữ liệu cá nhân của người dùng theo các tiêu chuẩn bảo mật quốc tế và quy định bảo vệ dữ liệu của nền tảng kho ứng dụng chính thức.
           </p>
         </section>
 
@@ -70,7 +70,7 @@ export default function PrivacyPolicy({ onBack }) {
           </h2>
           <div className="space-y-3 mt-3">
             <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800">
-              <strong className="text-white block mb-1">📶 Quyền Bluetooth BLE (BLUETOOTH_SCAN & BLUETOOTH_CONNECT):</strong>
+              <strong className="text-white block mb-1">📶 Quyền Kết Nối Bluetooth Tầm Ngắn (Bluetooth Low Energy - BLE):</strong>
               <p className="text-xs text-slate-400">
                 Chỉ được sử dụng để quét tìm và kết nối trực tiếp với cục Datalogger Wi-Fi của Biến Tần Inverter ở khoảng cách gần nhằm truyền cấu hình tên mạng Wi-Fi và mật khẩu. Chúng tôi <strong>không sử dụng Bluetooth để theo dõi vị trí GPS</strong> của người dùng.
               </p>

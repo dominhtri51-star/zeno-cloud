@@ -1,10 +1,13 @@
 import React, { useState, lazy, Suspense } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { canShowAndroidApkPromo } from '../utils/platform';
+import { usePlatformState } from '../utils/platform';
 
 const AvatarModal = lazy(() => import('./AvatarModal'));
-const DownloadAppModal = lazy(() => import('./DownloadAppModal'));
+const DownloadAppModal =
+  import.meta.env.VITE_TARGET_PLATFORM === 'ios' || import.meta.env.VITE_TARGET_PLATFORM === 'android'
+    ? null
+    : lazy(() => import('./DownloadAppModal'));
 import { 
   Sun, Moon, Shield, LogOut, Globe, UserCheck, Bell, Activity, Menu, X, 
   LayoutDashboard, Zap, Users, Layers, AlertTriangle, UserPlus, Settings,
@@ -28,7 +31,7 @@ export default function Navbar({ onNavigate, currentPage }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
-  const showApkPromo = canShowAndroidApkPromo();
+  const { showApkPromo } = usePlatformState();
   const userType = Number(user?.userType || 3);
 
   const handleNavigate = (page) => {
@@ -148,21 +151,22 @@ export default function Navbar({ onNavigate, currentPage }) {
 
         {/* User profile & Actions */}
         <div className="flex items-center gap-2 sm:gap-3">
-          {/* Nút Tải App APK — chỉ hiện trên trình duyệt Web Android / PC */}
-          {showApkPromo && (
-            <button
-              onClick={() => setIsDownloadModalOpen(true)}
-              className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition shadow-sm cursor-pointer ${
-                isDark 
-                  ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-400 hover:bg-emerald-900/40 hover:border-emerald-400 shadow-emerald-500/10' 
-                  : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
-              }`}
-              title="Tải ứng dụng Zeno Solar"
-            >
-              <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Tải App APK</span>
-            </button>
-          )}
+          {import.meta.env.VITE_TARGET_PLATFORM !== 'ios' &&
+            import.meta.env.VITE_TARGET_PLATFORM !== 'android' &&
+            showApkPromo && (
+              <button
+                onClick={() => setIsDownloadModalOpen(true)}
+                className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition shadow-sm cursor-pointer ${
+                  isDark 
+                    ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-400 hover:bg-emerald-900/40 hover:border-emerald-400 shadow-emerald-500/10' 
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                }`}
+                title="Tải ứng dụng Zeno Solar"
+              >
+                <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Tải App APK</span>
+              </button>
+            )}
 
           {/* Nút Đổi Theme Nhanh Sáng / Tối */}
           <button
@@ -263,19 +267,20 @@ export default function Navbar({ onNavigate, currentPage }) {
                 );
               })}
 
-              {/* Tải App Android (APK) trong Mobile Menu — ẩn hoàn toàn trên App & iOS */}
-              {showApkPromo && (
-                <button
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setIsDownloadModalOpen(true);
-                  }}
-                  className="w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm bg-emerald-500/10 text-emerald-400 border border-emerald-500/25 hover:bg-emerald-500/20 transition mt-2 cursor-pointer"
-                >
-                  <Smartphone className="w-4 h-4 text-emerald-400" />
-                  <span>Tải App Android (.APK)</span>
-                </button>
-              )}
+              {import.meta.env.VITE_TARGET_PLATFORM !== 'ios' &&
+                import.meta.env.VITE_TARGET_PLATFORM !== 'android' &&
+                showApkPromo && (
+                  <button
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setIsDownloadModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm bg-emerald-500/10 text-emerald-400 border border-emerald-500/25 hover:bg-emerald-500/20 transition mt-2 cursor-pointer"
+                  >
+                    <Smartphone className="w-4 h-4 text-emerald-400" />
+                    <span>Tải App Android (.APK)</span>
+                  </button>
+                )}
 
               {/* Đăng Xuất trong Mobile Menu */}
               <button
@@ -303,15 +308,18 @@ export default function Navbar({ onNavigate, currentPage }) {
         </Suspense>
       )}
 
-      {/* Modal Tải Ứng Dụng Zeno Solar APK (chỉ nạp trên Web PC/Android, tách khỏi bundle iOS/Native) */}
-      {showApkPromo && isDownloadModalOpen && (
-        <Suspense fallback={null}>
-          <DownloadAppModal 
-            isOpen={isDownloadModalOpen} 
-            onClose={() => setIsDownloadModalOpen(false)} 
-          />
-        </Suspense>
-      )}
+      {import.meta.env.VITE_TARGET_PLATFORM !== 'ios' &&
+        import.meta.env.VITE_TARGET_PLATFORM !== 'android' &&
+        showApkPromo &&
+        isDownloadModalOpen &&
+        DownloadAppModal && (
+          <Suspense fallback={null}>
+            <DownloadAppModal 
+              isOpen={isDownloadModalOpen} 
+              onClose={() => setIsDownloadModalOpen(false)} 
+            />
+          </Suspense>
+        )}
     </>
   );
 }

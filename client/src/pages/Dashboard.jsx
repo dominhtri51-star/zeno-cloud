@@ -931,8 +931,9 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
               <span className="text-base sm:text-2xl font-black text-amber-500 font-mono mt-1 block">
                 {effectivePvEnergy} kWh
               </span>
-              <span className={`text-[9px] sm:text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'} font-mono block truncate`}>
-                Tức thời: {effectivePvPower ?? '--'} W
+              <span className={`text-[10px] sm:text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'} font-mono block truncate`}>
+                <span className="sm:hidden">{effectivePvPower ?? '--'} W</span>
+                <span className="hidden sm:inline">Tức thời: {effectivePvPower ?? '--'} W</span>
               </span>
             </div>
             
@@ -945,8 +946,9 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
               <span className={`text-base sm:text-2xl font-black ${isDark ? 'text-cyan-400' : 'text-cyan-600'} font-mono mt-1 block`}>
                 {effectiveLoadEnergy} kWh
               </span>
-              <span className={`text-[9px] sm:text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'} font-mono block truncate`}>
-                Tải tức thời: {effectiveTotalConsumptionPower ?? '--'} W
+              <span className={`text-[10px] sm:text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'} font-mono block truncate`}>
+                <span className="sm:hidden">{effectiveTotalConsumptionPower ?? '--'} W</span>
+                <span className="hidden sm:inline">Tải tức thời: {effectiveTotalConsumptionPower ?? '--'} W</span>
               </span>
             </div>
 
@@ -959,8 +961,9 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
               <span className="text-base sm:text-2xl font-black text-emerald-500 font-mono mt-1 block">
                 {effectiveChargeEnergy} kWh
               </span>
-              <span className={`text-[9px] sm:text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'} font-mono block truncate`}>
-                Dung lượng: {flowData.batterySoc ?? '--'}% • {flowData.batteryVoltage ?? '--'}V
+              <span className={`text-[10px] sm:text-xs ${isDark ? 'text-slate-500' : 'text-slate-400'} font-mono block truncate`}>
+                <span className="sm:hidden">{flowData.batterySoc ?? '--'}% • {flowData.batteryVoltage ?? '--'}V</span>
+                <span className="hidden sm:inline">Dung lượng: {flowData.batterySoc ?? '--'}% • {flowData.batteryVoltage ?? '--'}V</span>
               </span>
             </div>
           </div>

@@ -47,7 +47,7 @@ function install(instance = axios) {
   instance.__siseliSignInstalled = true;
   instance.interceptors.request.use((config) => {
     const url = String(config.url || '');
-    if (/^https:\/\/([a-z0-9-]+\.)*siseli\.com\//i.test(url) && /\/login\//.test(url)) {
+    if (/^https:\/\/([a-z0-9-]+\.)*siseli\.com\//i.test(url) && /\/(login|user\/(send|register|reset))\//.test(url)) {
       const body = config.data === undefined || config.data === null ? '{}'
         : (typeof config.data === 'string' ? config.data : JSON.stringify(config.data));
       config.data = body; // gửi đúng chuỗi đã băm

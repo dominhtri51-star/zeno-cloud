@@ -4,7 +4,7 @@ import { authService } from '../services/api';
 import { 
   Lock, User, Shield, AlertCircle, 
   CheckCircle2, Eye, EyeOff, 
-  ArrowLeft
+  ArrowLeft, Info, ChevronDown
 } from 'lucide-react';
 import { isPreviewSandboxAllowed, usePlatformState } from '../utils/platform';
 
@@ -420,7 +420,7 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
             ZENO CLOUD
           </div>
           <div className="text-[10px] font-mono text-emerald-400 font-bold tracking-widest mt-0.5">
-            Phiên bản v1.2.0
+            Phiên bản v1.2.1
           </div>
         </div>
 

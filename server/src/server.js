@@ -135,8 +135,8 @@ app.get('/api/health', (req, res) => {
   res.json({
     status: 'UP',
     app: 'Zeno Solar Dealer & Customer Portal',
-    version: '1.2.0',
-    deployId: '2026-11-27-appstore-ready-v5',
+    version: '1.2.1',
+    deployId: '2026-12-01-otp-register-fix-v6',
     nodeVersion: process.version,
     siseliCloud: config.siseli.baseUrl,
     database: 'PostgreSQL (zeno_solar:5432)',

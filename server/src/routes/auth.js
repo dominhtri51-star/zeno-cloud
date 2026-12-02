@@ -974,12 +974,12 @@ router.post('/send-recovery-otp', async (req, res) => {
         const localOtp = String(crypto.randomInt(100000, 1000000));
         const zenoCaptchaId = `zeno_otp_reset_${crypto.randomBytes(12).toString('hex')}`;
         const otpHash = hashZenoOtp(targetEmailOrPhone, localOtp);
-        savePersistentCaptcha(targetEmailOrPhone, zenoCaptchaId, otpHash);
-        savePersistentCaptcha(cleanId, zenoCaptchaId, otpHash);
         await mailService.sendOtpEmail(targetEmailOrPhone, localOtp, {
           purpose: 'reset',
           accountName: targetAccount
         });
+        savePersistentCaptcha(targetEmailOrPhone, zenoCaptchaId, otpHash);
+        savePersistentCaptcha(cleanId, zenoCaptchaId, otpHash);
         recoveryOtpCache.set(cleanId, {
           otp: localOtp,
           captchaId: zenoCaptchaId,
@@ -1531,11 +1531,11 @@ router.post('/send-cloud-otp', async (req, res) => {
             const otpCode = String(crypto.randomInt(100000, 1000000));
             const captchaId = `zeno_otp_${crypto.randomBytes(12).toString('hex')}`;
             const otpHash = hashZenoOtp(targetEmail, otpCode);
-            savePersistentCaptcha(targetEmail, captchaId, otpHash);
             await mailService.sendOtpEmail(targetEmail, otpCode, {
               purpose: 'register',
               accountName: req.body?.account || ''
             });
+            savePersistentCaptcha(targetEmail, captchaId, otpHash);
             return captchaId;
           })().finally(() => {
             inflightOtpRequests.delete(`zeno:${targetEmail}`);

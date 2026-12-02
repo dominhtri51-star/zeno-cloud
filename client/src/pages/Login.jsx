@@ -314,16 +314,16 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
 
     setSunwiseOtpLoading(true);
     try {
-      const res = await authService.sendCloudOtp({ email: cleanEmail, account: sunwiseAccount.trim() });
+      const res = await authService.sendCloudOtp({ email: cleanEmail });
       if (res.success) {
-        setSunwiseSuccess(res.message || 'Mã xác thực 6 số đã được gửi về email của bạn!');
+        setSunwiseSuccess(res.message || 'Mã xác thực OTP đã được Server Hãng gửi về email của bạn!');
         if (res.captchaId) {
           setSunwiseCaptchaId(res.captchaId);
           try {
             localStorage.setItem(`sunwise_captcha_${cleanEmail}`, res.captchaId);
           } catch (e) {}
         }
-        setSunwiseOtpCountdown(res.provider === 'zeno_smtp' ? 30 : 60);
+        setSunwiseOtpCountdown(60);
       } else {
         setSunwiseError(res.message || 'Gửi mã OTP thất bại từ Server Hãng');
       }

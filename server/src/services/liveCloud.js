@@ -617,12 +617,6 @@ class LiveCloudService {
       return await this.getValidUserToken(endUser.dealerAccount, forceRefresh);
     }
 
-    // Tài khoản tự đăng ký qua Zeno Native OTP (không tạo tài khoản trên Siseli Trung Quốc):
-    // dùng cổng kết nối Distributor cho các thiết bị đã được xác thực thuộc quyền sở hữu của tài khoản này
-    if (deviceOwnership.data?.users?.[accKey]?.zenoNativeAccount === true) {
-      return await this.getValidToken(forceRefresh);
-    }
-
     // 1. Kiểm tra cache token nếu chưa yêu cầu làm mới ép buộc (Token hạn 2 tiếng, làm mới khi còn dưới 3 phút)
     const now = Date.now();
     if (!this.userTokensExpires) this.userTokensExpires = {};
@@ -678,7 +672,7 @@ class LiveCloudService {
       // Thử MD5 password trước (chuẩn app Sun Wise) rồi plaintext fallback nếu cần
       const tryPasses = cloudPass ? [toMd5(cloudPass)] : [];
       if (cloudPass && cloudPass !== toMd5(cloudPass)) tryPasses.push(cloudPass);
-      const tryAccounts = [accKey, storedUser?.cloudAccount, storedUser?.email, storedUser?.cellphone].filter(Boolean);
+      const tryAccounts = [accKey, storedUser?.email, storedUser?.cellphone].filter(Boolean);
 
       for (const loginAcc of tryAccounts) {
         for (const p of tryPasses) {
@@ -1174,11 +1168,7 @@ class LiveCloudService {
         const isShared = Array.isArray(st.sharedDealers) && st.sharedDealers.some(s => s.dealerAccount && s.dealerAccount.toLowerCase() === accLower);
         const matchDev = (st.devices || []).some(dev => {
           const dObj = claimedDevices.find(cd => String(cd.deviceId) === String(dev.deviceId) || cd.serialNumber === dev.serialNumber);
-          return dObj && (
-            (dObj.installer && dObj.installer.toLowerCase() === accLower) ||
-            (dObj.customer && dObj.customer.toLowerCase() === accLower) ||
-            (Array.isArray(dObj.sharedInstallers) && dObj.sharedInstallers.some(a => a.toLowerCase() === accLower))
-          );
+          return dObj && ((dObj.installer && dObj.installer.toLowerCase() === accLower) || (Array.isArray(dObj.sharedInstallers) && dObj.sharedInstallers.some(a => a.toLowerCase() === accLower)));
         });
         return isShared || matchDev;
       });
@@ -1335,9 +1325,6 @@ class LiveCloudService {
     if (!userToken) return [];
 
     const resolvedAcc = this.getAccountFromToken(userToken);
-    if (resolvedAcc && deviceOwnership.data?.users?.[String(resolvedAcc).toLowerCase().trim()]?.zenoNativeAccount === true) {
-      return [];
-    }
     const endUser = resolvedAcc ? deviceOwnership.getEndUser(resolvedAcc) : null;
     const cacheKey = endUser?.dealerAccount
       ? `dealer:${String(endUser.dealerAccount).toLowerCase()}`

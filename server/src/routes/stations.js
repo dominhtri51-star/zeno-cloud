@@ -43,38 +43,7 @@ router.use((req, res, next) => {
   if (!token || token.startsWith('demo_token')) return next();
 
   const account = liveCloud.getAccountFromToken(token);
-  const accLower = String(account || '').toLowerCase().trim();
   const role = deviceOwnership.getUserRole(account);
-
-  // Bảo vệ cô lập thiết bị cho tài khoản tự đăng ký qua Zeno Native OTP
-  if (!role.isEndUser && accLower && deviceOwnership.data?.users?.[accLower]?.zenoNativeAccount === true && ROUTES_NEEDING_TARGET.has(routeKey)) {
-    const src = { ...(req.query || {}), ...(req.body || {}) };
-    const reqStation = src.stationId ? String(src.stationId).trim() : '';
-    const reqDevices = [
-      ...(src.deviceId ? [String(src.deviceId).trim()] : []),
-      ...String(src.deviceIds || '').split(',').map(x => x.trim()).filter(Boolean)
-    ];
-    const allDevs = Object.values(deviceOwnership.data?.devices || {});
-    const shares = Array.isArray(deviceOwnership.data?.shares) ? deviceOwnership.data.shares : [];
-    const ownsStationOrDev = (stId, devId) => {
-      if (devId) {
-        const matched = allDevs.find(d => String(d.deviceId) === devId || String(d.serialNumber) === devId || String(d.dtuCode) === devId);
-        if (matched && (String(matched.installer || '').toLowerCase() === accLower || String(matched.customer || '').toLowerCase() === accLower)) return true;
-        if (matched?.stationId && shares.some(s => String(s.stationId) === String(matched.stationId) && String(s.dealerAccount || '').toLowerCase() === accLower)) return true;
-        return false;
-      }
-      if (stId) {
-        if (allDevs.some(d => (String(d.stationId) === stId || String(d.deviceId) === stId) && (String(d.installer || '').toLowerCase() === accLower || String(d.customer || '').toLowerCase() === accLower))) return true;
-        if (shares.some(s => String(s.stationId) === stId && String(s.dealerAccount || '').toLowerCase() === accLower)) return true;
-        return false;
-      }
-      return true;
-    };
-    if ((reqStation && !ownsStationOrDev(reqStation, null)) || reqDevices.some(did => !ownsStationOrDev(null, did))) {
-      return res.status(403).json({ code: 403, success: false, message: 'Bạn không có quyền truy cập trạm hoặc thiết bị này.' });
-    }
-  }
-
   if (!role.isEndUser) return next();
 
   if (!(routeKey in END_USER_ROUTES)) {
@@ -962,18 +931,6 @@ router.post('/claim-device', async (req, res) => {
           matchedCloudStation = st;
           break;
         }
-      }
-    }
-    if (!matchedCloudStation && deviceOwnership.data?.users?.[claimer]?.zenoNativeAccount === true) {
-      const dtuLookup = await liveCloud.getStationByDtu(cleanDtu).catch(() => null);
-      if (dtuLookup) {
-        matchedCloudStation = dtuLookup;
-        matchedCloudDevice = (dtuLookup.devices || [])[0] || {
-          deviceId: dtuLookup.deviceId || null,
-          serialNumber: dtuLookup.serialNumber || cleanSn,
-          dtuCode: dtuLookup.dtuCode || cleanDtu,
-          isOnline: dtuLookup.isOnline !== false
-        };
       }
     }
   } catch (e) {

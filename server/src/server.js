@@ -14,6 +14,7 @@ const config = require('./config');
 const { initDatabase, logApiCall } = require('./db');
 
 const app = express();
+app.set('trust proxy', 1);
 
 // Security Headers Middleware (Google & Apple Store Compliance)
 app.use((req, res, next) => {
@@ -137,7 +138,7 @@ app.get('/api/health', (req, res) => {
     status: 'UP',
     app: 'Zeno Solar Dealer & Customer Portal',
     version: '1.3.0',
-    deployId: '2026-12-02-v1.3.0-playstore-tou-push-v7',
+    deployId: '2026-12-02-v1.3.0-otp-fix-v8',
     nodeVersion: process.version,
     siseliCloud: config.siseli.baseUrl,
     database: 'PostgreSQL (zeno_solar:5432)',

@@ -362,10 +362,7 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
       return setSunwiseError('Mật khẩu nhập lại không khớp!');
     }
 
-    const effectiveCaptchaId = sunwiseCaptchaId || localStorage.getItem(`sunwise_captcha_${cleanEmail}`);
-    if (!effectiveCaptchaId) {
-      return setSunwiseError('Vui lòng nhấn nút "Gửi" để nhận mã xác thực OTP từ Server Hãng trước khi bấm Đăng ký!');
-    }
+    const effectiveCaptchaId = sunwiseCaptchaId || localStorage.getItem(`sunwise_captcha_${cleanEmail}`) || '';
 
     setSunwiseSubmitting(true);
     try {
@@ -420,7 +417,7 @@ export default function Login({ onLoginSuccess, onNavigateToPrivacy }) {
             ZENO CLOUD
           </div>
           <div className="text-[10px] font-mono text-emerald-400 font-bold tracking-widest mt-0.5">
-            Phiên bản v1.2.1
+            Phiên bản v1.3.0
           </div>
         </div>
 

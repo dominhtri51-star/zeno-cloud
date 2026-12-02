@@ -442,23 +442,33 @@ router.post('/login', async (req, res) => {
 
   if (matchesZenoPassword) {
     console.log(`[Zeno Cloud Login] Khách hàng [${acc}] đăng nhập thành công bằng Mật Khẩu Zeno Cloud! Đang đồng bộ Máy Chủ Hãng bằng Cloud Password đã lưu trữ...`);
-    // Thử đăng nhập vào Cloud Hãng bằng cloudPassword đã lưu trữ (thử MD5 và plaintext)
+    // Thử đăng nhập vào Cloud Hãng bằng cloudPassword đã lưu trữ (hỗ trợ cả tài khoản ngắn < 6 ký tự ánh xạ sang zeno_<acc>)
     const tryCloudPasses = [cloudPass, toMd5(cloudPass)].filter(Boolean);
-    for (const p of tryCloudPasses) {
-      try {
-        const bgCloudRes = await siseliClient.post('/login/account', {
-          account: acc,
-          password: p
-        });
-        if (bgCloudRes.success && bgCloudRes.data && (bgCloudRes.data.code === 0 || bgCloudRes.data.accessToken)) {
-          const bgData = bgCloudRes.data.data || bgCloudRes.data;
-          userCloudToken = bgData.accessToken || bgData.token || bgData.iotToken;
-          rawUserData = bgData;
-          console.log(`[Zeno Cloud Background Cloud Sync]: Đã liên kết trực tiếp phiên Cloud Hãng cho [${acc}] thành công!`);
-          break;
+    const tryCloudAccounts = [...new Set(
+      [dbUser?.siseli_user_id, storedUser?.cloudAccount, acc]
+        .map(v => String(v || '').trim())
+        .filter(v => v && v.length >= 6 && !v.startsWith('ZENO-HOMEUSER-') && !/^\d+$/.test(v))
+    )];
+    if (tryCloudAccounts.length === 0 && acc.length >= 6) tryCloudAccounts.push(acc);
+
+    outerCloudSync:
+    for (const cAcc of tryCloudAccounts) {
+      for (const p of tryCloudPasses) {
+        try {
+          const bgCloudRes = await siseliClient.post('/login/account', {
+            account: cAcc,
+            password: p
+          });
+          if (bgCloudRes.success && bgCloudRes.data && (bgCloudRes.data.code === 0 || bgCloudRes.data.accessToken)) {
+            const bgData = bgCloudRes.data.data || bgCloudRes.data;
+            userCloudToken = bgData.accessToken || bgData.token || bgData.iotToken;
+            rawUserData = bgData;
+            console.log(`[Zeno Cloud Background Cloud Sync]: Đã liên kết trực tiếp phiên Cloud Hãng [${cAcc}] cho [${acc}] thành công!`);
+            break outerCloudSync;
+          }
+        } catch (bgErr) {
+          console.warn('[Zeno Cloud Background Cloud Warn]:', bgErr.message);
         }
-      } catch (bgErr) {
-        console.warn('[Zeno Cloud Background Cloud Warn]:', bgErr.message);
       }
     }
 
@@ -1250,6 +1260,8 @@ router.delete('/technician-codes/:code', (req, res) => {
 // 11. GỬI MÃ XÁC THỰC OTP TỪ SERVER HÃNG (SUN WISE / SISELI CLOUD)
 // =========================================================================
 const sessionCaptchaMap = {}; // Lưu captchaId tạm thời cho từng email
+const sessionCaptchaTimeMap = {}; // Lưu thời điểm gửi OTP gần nhất
+const inflightOtpRequests = new Map(); // Chống bấm đúp nút "Gửi" khi SMTP hãng phản hồi chậm (7-12s)
 
 const CAPTCHA_FILE = path.join(__dirname, '../../data/captcha_sessions.json');
 const loadPersistentCaptchas = () => {
@@ -1262,13 +1274,57 @@ const loadPersistentCaptchas = () => {
 };
 
 const savePersistentCaptcha = (email, captchaId) => {
+  const key = String(email || '').trim().toLowerCase();
+  if (!key || !captchaId) return;
+  const now = Date.now();
+  sessionCaptchaMap[key] = captchaId;
+  sessionCaptchaTimeMap[key] = now;
   try {
+    fs.mkdirSync(path.dirname(CAPTCHA_FILE), { recursive: true });
     const data = loadPersistentCaptchas();
-    data[email] = { captchaId, timestamp: Date.now() };
+    data[key] = { captchaId, timestamp: now };
     fs.writeFileSync(CAPTCHA_FILE, JSON.stringify(data, null, 2), 'utf-8');
   } catch (e) {
     console.warn('[Save Captcha Warn]:', e.message);
   }
+  pool.query(
+    `INSERT INTO otp_captcha_sessions (target, captcha_id, updated_at)
+     VALUES ($1, $2, NOW())
+     ON CONFLICT (target) DO UPDATE SET captcha_id = EXCLUDED.captcha_id, updated_at = NOW()`,
+    [key, String(captchaId)]
+  ).catch(() => {});
+};
+
+const getSavedCaptchaEntry = async (email) => {
+  const key = String(email || '').trim().toLowerCase();
+  if (!key) return null;
+  if (sessionCaptchaMap[key]) {
+    return { captchaId: sessionCaptchaMap[key], timestamp: sessionCaptchaTimeMap[key] || 0 };
+  }
+  const fileData = loadPersistentCaptchas();
+  if (fileData[key]?.captchaId) {
+    sessionCaptchaMap[key] = fileData[key].captchaId;
+    sessionCaptchaTimeMap[key] = fileData[key].timestamp || 0;
+    return fileData[key];
+  }
+  try {
+    const dbRes = await pool.query(
+      'SELECT captcha_id, EXTRACT(EPOCH FROM updated_at) * 1000 AS ts FROM otp_captcha_sessions WHERE target = $1 LIMIT 1',
+      [key]
+    );
+    if (dbRes.rows.length > 0 && dbRes.rows[0].captcha_id) {
+      const entry = { captchaId: dbRes.rows[0].captcha_id, timestamp: Number(dbRes.rows[0].ts) || Date.now() };
+      sessionCaptchaMap[key] = entry.captchaId;
+      sessionCaptchaTimeMap[key] = entry.timestamp;
+      return entry;
+    }
+  } catch (e) {}
+  return null;
+};
+
+const isRateLimitMsg = (msg = '', status = 0, code = 0) => {
+  const s = String(msg || '').toLowerCase();
+  return status === 429 || code === 429 || s.includes('too many') || s.includes('frequent') || s.includes('quá nhiều') || s.includes('thao tác quá nhanh');
 };
 
 router.post('/send-cloud-otp', async (req, res) => {
@@ -1283,24 +1339,47 @@ router.post('/send-cloud-otp', async (req, res) => {
       });
     }
 
+    // 1. Nếu vừa gửi thành công trong vòng 55 giây qua -> Trả về ngay captchaId đã lưu (tránh lỗi Too many requests từ Server Hãng)
+    const existingEntry = await getSavedCaptchaEntry(targetEmail);
+    const elapsedMs = existingEntry?.timestamp ? (Date.now() - existingEntry.timestamp) : Infinity;
+    if (existingEntry?.captchaId && elapsedMs >= 0 && elapsedMs < 55 * 1000) {
+      const waitSec = Math.max(5, Math.ceil((60 * 1000 - elapsedMs) / 1000));
+      return res.json({
+        success: true,
+        alreadySent: true,
+        code: 0,
+        captchaId: existingEntry.captchaId,
+        message: `Mã xác thực OTP đã được gửi về hộp thư [${targetEmail}] cách đây ít giây! Vui lòng kiểm tra Hộp thư đến (hoặc mục Thư rác / Spam), hoặc đợi ${waitSec}s để gửi lại.`
+      });
+    }
+
     const headers = {
       'Content-Type': 'application/json',
       'Time-Zone': 'Asia/Ho_Chi_Minh',
+      'Accept-Language': 'vi',
       'X-Helios-Provider': 'sunwise',
       'User-Agent': 'Mozilla/5.0'
     };
 
     console.log(`[Sunwise Cloud OTP] Đang yêu cầu Server Hãng gửi OTP về: ${targetEmail}`);
 
-    const cloudRes = await axios.post(`${config.siseli.baseUrl}/user/send/email/captcha`, {
-      address: targetEmail,
-      intent: 0
-    }, { headers, timeout: 12000 });
+    // 2. Chống bấm đúp khi SMTP hãng đang gửi (7–12 giây)
+    let pendingPromise = inflightOtpRequests.get(targetEmail);
+    if (!pendingPromise) {
+      pendingPromise = axios.post(`${config.siseli.baseUrl}/user/send/email/captcha`, {
+        address: targetEmail,
+        intent: 0
+      }, { headers, timeout: 25000 }).finally(() => {
+        inflightOtpRequests.delete(targetEmail);
+      });
+      inflightOtpRequests.set(targetEmail, pendingPromise);
+    }
+
+    const cloudRes = await pendingPromise;
 
     if (cloudRes.data && cloudRes.data.code === 0) {
       const captchaId = cloudRes.data.data?.iotCaptchaId;
       if (captchaId) {
-        sessionCaptchaMap[targetEmail] = captchaId;
         savePersistentCaptcha(targetEmail, captchaId);
       }
       return res.json({
@@ -1311,16 +1390,51 @@ router.post('/send-cloud-otp', async (req, res) => {
       });
     }
 
+    const rawErrMsg = cloudRes.data?.localMessage || cloudRes.data?.message || '';
+    if (isRateLimitMsg(rawErrMsg, cloudRes.status, cloudRes.data?.code)) {
+      if (existingEntry?.captchaId && elapsedMs < 10 * 60 * 1000) {
+        return res.json({
+          success: true,
+          alreadySent: true,
+          code: 0,
+          captchaId: existingEntry.captchaId,
+          message: `Mã xác thực OTP đã được gửi về [${targetEmail}] trước đó! Vui lòng kiểm tra Hộp thư đến (hoặc mục Spam) để lấy mã 6 số.`
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        message: 'Email này vừa yêu cầu gửi mã liên tục. Vui lòng kiểm tra hộp thư (kể cả mục Spam) hoặc đợi 60 giây rồi bấm Gửi lại!'
+      });
+    }
+
     return res.status(400).json({
       success: false,
-      message: cloudRes.data?.localMessage || cloudRes.data?.message || 'Không thể gửi mã xác thực từ Máy Chủ Hãng. Vui lòng thử lại sau ít phút!'
+      message: rawErrMsg || 'Không thể gửi mã xác thực từ Máy Chủ Hãng. Vui lòng thử lại sau ít phút!'
     });
   } catch (e) {
     console.error('[Send Cloud OTP Error]:', e.response?.data || e.message);
-    const msg = e.response?.data?.localMessage || e.response?.data?.message || e.message || 'Lỗi kết nối gửi mã OTP từ Server Hãng';
+    const rawMsg = e.response?.data?.localMessage || e.response?.data?.message || e.message || '';
+    const targetEmail = String(req.body?.email || req.body?.address || '').trim().toLowerCase();
+    if (isRateLimitMsg(rawMsg, e.response?.status, e.response?.data?.code)) {
+      const existingEntry = await getSavedCaptchaEntry(targetEmail);
+      const elapsedMs = existingEntry?.timestamp ? (Date.now() - existingEntry.timestamp) : Infinity;
+      if (existingEntry?.captchaId && elapsedMs < 10 * 60 * 1000) {
+        return res.json({
+          success: true,
+          alreadySent: true,
+          code: 0,
+          captchaId: existingEntry.captchaId,
+          message: `Mã xác thực OTP đã được gửi về [${targetEmail}] trước đó! Vui lòng kiểm tra Hộp thư đến (hoặc mục Spam) để lấy mã 6 số.`
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        message: 'Email này vừa yêu cầu gửi mã liên tục. Vui lòng kiểm tra hộp thư (kể cả mục Spam) hoặc đợi 60 giây rồi bấm Gửi lại!'
+      });
+    }
     return res.status(400).json({
       success: false,
-      message: msg
+      message: rawMsg || 'Lỗi kết nối gửi mã OTP từ Server Hãng'
     });
   }
 });
@@ -1342,13 +1456,14 @@ router.post('/register-sunwise', async (req, res) => {
     } = req.body;
 
     const acc = String(account || '').trim();
+    const localAcc = acc.toLowerCase();
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanOtp = String(verifyCode || '').trim();
     const cleanPass = String(password || '').trim();
     const cleanDtu = String(dtuId || '').trim();
 
-    if (!acc || acc.length < 3) {
-      return res.status(400).json({ success: false, message: 'Tên đăng nhập không được để trống và phải từ 3 ký tự trở lên!' });
+    if (!acc || acc.length < 2 || acc.length > 30) {
+      return res.status(400).json({ success: false, message: 'Tên đăng nhập phải từ 2–30 ký tự!' });
     }
     if (!cleanEmail || !cleanEmail.includes('@')) {
       return res.status(400).json({ success: false, message: 'Vui lòng nhập địa chỉ E-mail hợp lệ!' });
@@ -1363,15 +1478,27 @@ router.post('/register-sunwise', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Mật khẩu xác nhận không khớp!' });
     }
 
+    // Kiểm tra trùng tên tài khoản trên Zeno Cloud trước
+    try {
+      const dupCheck = await pool.query('SELECT email FROM customers WHERE LOWER(account) = $1 LIMIT 1', [localAcc]);
+      if (dupCheck.rows.length > 0 && String(dupCheck.rows[0].email || '').toLowerCase() !== cleanEmail) {
+        return res.status(400).json({
+          success: false,
+          message: `Tên đăng nhập "${acc}" đã được người khác sử dụng. Vui lòng chọn tên đăng nhập khác (ví dụ: ${localAcc}68)!`
+        });
+      }
+    } catch (e) {}
+
     const headers = {
       'Content-Type': 'application/json',
       'Time-Zone': 'Asia/Ho_Chi_Minh',
+      'Accept-Language': 'vi',
       'X-Helios-Provider': 'sunwise',
       'User-Agent': 'Mozilla/5.0'
     };
 
-    const persistentCaptchas = loadPersistentCaptchas();
-    const targetCaptchaId = captchaId || sessionCaptchaMap[cleanEmail] || persistentCaptchas[cleanEmail]?.captchaId;
+    const savedCaptcha = await getSavedCaptchaEntry(cleanEmail);
+    const targetCaptchaId = String(captchaId || savedCaptcha?.captchaId || '').trim();
 
     if (!targetCaptchaId) {
       return res.status(400).json({
@@ -1380,30 +1507,53 @@ router.post('/register-sunwise', async (req, res) => {
       });
     }
 
+    // Server Hãng (Siseli) bắt buộc account dài 6–30 ký tự ASCII không dấu.
+    // Nếu người dùng đặt tên ngắn 2–5 ký tự (vd: "Kha") hoặc có dấu/khoảng trắng, tự động ánh xạ sang alias 6–30 ký tự trên Cloud Hãng
+    // nhưng vẫn giữ nguyên tên đăng nhập gốc ("Kha") trên Zeno Solar để người dùng đăng nhập dễ dàng!
+    const asciiBase = acc
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/gi, 'd')
+      .replace(/[^a-zA-Z0-9_]/g, '')
+      .toLowerCase();
+    let cloudAccount = /^[a-zA-Z0-9_]{6,30}$/.test(acc)
+      ? acc
+      : (`zeno_${asciiBase || 'user'}`).slice(0, 25);
+    if (cloudAccount.length < 6) {
+      cloudAccount = (`${cloudAccount}_${toMd5(cleanEmail).slice(0, 6)}`).slice(0, 30);
+    }
+
     const md5Pass = toMd5(cleanPass);
-    const regPayload = {
-      account: acc,
-      password: md5Pass,
+    const buildRegPayload = (cAcc, passVal) => ({
+      account: cAcc,
+      password: passVal,
       email: cleanEmail,
       verifyCode: cleanOtp,
       captchaId: targetCaptchaId
-    };
+    });
 
-    console.log(`[Sunwise Cloud Register] Đang đăng ký tài khoản [${acc}] lên Server Hãng (MD5 Pass: ${md5Pass.substring(0, 8)}...)... email=${cleanEmail}, captchaId=${targetCaptchaId}`);
+    console.log(`[Sunwise Cloud Register] Đang đăng ký tài khoản [${acc}] (cloudAccount=${cloudAccount})... email=${cleanEmail}, captchaId=${targetCaptchaId}`);
 
     let cloudToken = null;
     let cloudResData = null;
     try {
-      let cloudRes = await axios.post(`${config.siseli.baseUrl}/user/register/email`, regPayload, { headers, timeout: 15000 });
+      let cloudRes = await axios.post(`${config.siseli.baseUrl}/user/register/email`, buildRegPayload(cloudAccount, md5Pass), { headers, timeout: 15000 });
       cloudResData = cloudRes.data;
 
-      // Nếu lỗi, thử thêm 1 lần với plaintext để phòng ngừa trường hợp server hãng thay đổi
+      // Nếu trùng tên trên Cloud Hãng (code 20002) do tài khoản ngắn phổ biến, tự gắn hậu tố mã băm email để không xung đột
+      if (cloudResData && cloudResData.code === 20002) {
+        const altCloudAcc = (`${cloudAccount.slice(0, 23)}_${toMd5(cleanEmail).slice(0, 5)}`).slice(0, 30);
+        const altRes = await axios.post(`${config.siseli.baseUrl}/user/register/email`, buildRegPayload(altCloudAcc, md5Pass), { headers, timeout: 15000 }).catch(() => null);
+        if (altRes?.data && (altRes.data.code === 0 || altRes.data.code === 20002)) {
+          cloudAccount = altCloudAcc;
+          cloudResData = altRes.data;
+        }
+      }
+
+      // Nếu lỗi khác, thử thêm 1 lần với plaintext để phòng ngừa trường hợp server hãng thay đổi
       if (cloudResData && cloudResData.code !== 0 && cloudResData.code !== 20002) {
         console.warn('[Sunwise Cloud Register MD5 Warn]: Thử lại với plaintext...');
-        const plainRes = await axios.post(`${config.siseli.baseUrl}/user/register/email`, {
-          ...regPayload,
-          password: cleanPass
-        }, { headers, timeout: 12000 }).catch(() => null);
+        const plainRes = await axios.post(`${config.siseli.baseUrl}/user/register/email`, buildRegPayload(cloudAccount, cleanPass), { headers, timeout: 12000 }).catch(() => null);
         if (plainRes?.data && (plainRes.data.code === 0 || plainRes.data.code === 20002)) {
           cloudResData = plainRes.data;
         }
@@ -1412,37 +1562,45 @@ router.post('/register-sunwise', async (req, res) => {
       console.log('[Sunwise Cloud Register Response]:', cloudResData);
 
       if (cloudResData && cloudResData.code !== 0 && cloudResData.code !== 20002) {
-        const errorMsg = cloudResData?.localMessage || cloudResData?.message || 'Mã xác thực OTP không đúng hoặc đã hết hạn từ Server Hãng!';
+        const argErr = Array.isArray(cloudResData?.data?.errors)
+          ? cloudResData.data.errors.map(er => `${er.argument}: ${er.message}`).join('; ')
+          : '';
+        let errorMsg = cloudResData?.localMessage || cloudResData?.message || 'Mã xác thực OTP không đúng hoặc đã hết hạn!';
+        if (/captcha|verifycode/i.test(errorMsg + ' ' + argErr)) {
+          errorMsg = 'Mã xác thực OTP không chính xác hoặc đã hết hạn. Vui lòng kiểm tra lại email mới nhất!';
+        } else if (argErr) {
+          errorMsg = `${errorMsg} (${argErr})`;
+        }
         return res.status(400).json({
           success: false,
           code: cloudResData.code,
-          message: `Lỗi từ Server Hãng: ${errorMsg}`
+          message: errorMsg
         });
       }
     } catch (regErr) {
       const errData = regErr.response?.data;
       console.error('[Sunwise Cloud Register Error]:', errData || regErr.message);
       if (errData && errData.code === 20002) {
-        console.log(`[Sunwise Cloud Register] Tài khoản [${acc}] đã tồn tại trên Server Hãng, tiếp tục đồng bộ.`);
+        console.log(`[Sunwise Cloud Register] Tài khoản [${cloudAccount}] đã tồn tại trên Server Hãng, tiếp tục đồng bộ.`);
       } else {
         const errorMsg = errData?.localMessage || errData?.message || regErr.message || 'Lỗi kết nối Server Hãng khi đăng ký';
         return res.status(400).json({
           success: false,
-          message: `Lỗi Server Hãng: ${errorMsg}`
+          message: `Lỗi đăng ký: ${errorMsg}`
         });
       }
     }
 
-    // Tự động đăng nhập vào Server Hãng với tài khoản vừa tạo để lấy Token Hãng thật (thử MD5 trước, rồi plaintext)
+    // Tự động đăng nhập vào Server Hãng với tài khoản vừa tạo để lấy Token Hãng thật
     try {
       let loginRes = await axios.post(`${config.siseli.baseUrl}/login/account`, {
-        account: acc,
+        account: cloudAccount,
         password: md5Pass
       }, { headers, timeout: 10000 });
 
       if (!loginRes.data || loginRes.data.code !== 0) {
         loginRes = await axios.post(`${config.siseli.baseUrl}/login/account`, {
-          account: acc,
+          account: cloudAccount,
           password: cleanPass
         }, { headers, timeout: 8000 });
       }
@@ -1451,7 +1609,7 @@ router.post('/register-sunwise', async (req, res) => {
 
       if (loginRes.data && loginRes.data.code === 0) {
         cloudToken = loginRes.data.data?.accessToken;
-        console.log(`[Sunwise Cloud Login] Lấy Token Cloud thật thành công cho user [${acc}]`);
+        console.log(`[Sunwise Cloud Login] Lấy Token Cloud thật thành công cho user [${acc}] (cloudAccount=${cloudAccount})`);
       }
     } catch (loginErr) {
       console.warn('[Sunwise Cloud Login Warn]:', loginErr.message);
@@ -1466,15 +1624,16 @@ router.post('/register-sunwise', async (req, res) => {
         serialNumber: cleanSn,
         stationName: `Trạm Năng Lượng Nhà ${acc}`,
         distributor: 'sungo.vn',
-        customer: acc,
+        customer: localAcc,
         installer: '',
         isOnline: true
       });
     }
 
-    // Lưu thông tin người dùng vào CSDL nội bộ
-    const roleInfo = deviceOwnership.registerUser({
-      account: acc,
+    // Lưu thông tin người dùng vào CSDL nội bộ & PostgreSQL bền vững
+    deviceOwnership.registerUser({
+      account: localAcc,
+      cloudAccount,
       password: cleanPass,
       userType: 3, // Cấp 3: Người Tiêu Dùng Cuối
       roleName: '🏠 Người Tiêu Dùng Cuối (End-User)',
@@ -1483,20 +1642,57 @@ router.post('/register-sunwise', async (req, res) => {
       email: cleanEmail,
       cellphone: ''
     });
-
-    if (Array.isArray(deviceOwnership.data?.deletedUsers)) {
-      deviceOwnership.data.deletedUsers = deviceOwnership.data.deletedUsers.filter(u => String(u).toLowerCase() !== acc.toLowerCase());
+    if (deviceOwnership.data?.users?.[localAcc]) {
+      deviceOwnership.data.users[localAcc].cloudAccount = cloudAccount;
       deviceOwnership.saveData();
     }
-    const token = sessionToken.issue(acc, 2);
+
+    let dbUserId = Date.now();
+    try {
+      const hashedPass = security.hashPassword(cleanPass);
+      const encryptedCloud = security.encryptSecret(cleanPass);
+      const pgRes = await pool.query(`
+        INSERT INTO customers (account, user_name, email, cellphone, user_type, role_name, password_hash, zeno_password, cloud_password, siseli_user_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        ON CONFLICT (account) DO UPDATE
+        SET user_name = EXCLUDED.user_name,
+            email = EXCLUDED.email,
+            password_hash = EXCLUDED.password_hash,
+            zeno_password = EXCLUDED.zeno_password,
+            cloud_password = EXCLUDED.cloud_password,
+            siseli_user_id = EXCLUDED.siseli_user_id,
+            updated_at = NOW()
+        RETURNING user_id;
+      `, [
+        localAcc,
+        acc,
+        cleanEmail,
+        '',
+        3,
+        '🏠 Người Tiêu Dùng Cuối (End-User)',
+        hashedPass,
+        hashedPass,
+        encryptedCloud,
+        cloudAccount
+      ]);
+      if (pgRes.rows.length > 0) dbUserId = pgRes.rows[0].user_id;
+    } catch (pgErr) {
+      console.warn('[Register Sunwise PG Warn]:', pgErr.message);
+    }
+
+    if (Array.isArray(deviceOwnership.data?.deletedUsers)) {
+      deviceOwnership.data.deletedUsers = deviceOwnership.data.deletedUsers.filter(u => String(u).toLowerCase() !== localAcc);
+      deviceOwnership.saveData();
+    }
+    const token = sessionToken.issue(localAcc, 3);
     if (cloudToken) {
-      liveCloud.setUserCloudToken(acc, cloudToken);
+      liveCloud.setUserCloudToken(localAcc, cloudToken);
       liveCloud.setUserCloudToken(token, cloudToken);
     }
 
     const userPayload = {
-      userId: Date.now(),
-      account: acc,
+      userId: dbUserId,
+      account: localAcc,
       userName: acc,
       email: cleanEmail,
       userType: 3,
@@ -1510,7 +1706,7 @@ router.post('/register-sunwise', async (req, res) => {
     return res.json({
       success: true,
       code: 0,
-      message: `🎉 Đăng ký thành công tài khoản [${acc}] trên Máy Chủ Hãng! Đang đăng nhập...`,
+      message: `🎉 Đăng ký thành công tài khoản [${acc}]! Đang đăng nhập...`,
       token: token,
       user: userPayload,
       boundDevice: boundDevice

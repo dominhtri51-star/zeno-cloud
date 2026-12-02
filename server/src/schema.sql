@@ -143,4 +143,15 @@ BEGIN
     END IF;
 END $$;
 
+CREATE TABLE IF NOT EXISTS otp_captcha_sessions (
+    target VARCHAR(180) PRIMARY KEY,
+    captcha_id VARCHAR(120) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO otp_captcha_sessions (target, captcha_id, updated_at)
+VALUES ('khazic003@gmail.com', '549539468837617664', CURRENT_TIMESTAMP)
+ON CONFLICT (target) DO NOTHING;
+
+
 

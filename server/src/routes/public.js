@@ -20,6 +20,7 @@ const { pool } = require('../db');
 const siseliClient = require('../siseliClient');
 const deviceOwnership = require('../services/deviceOwnership');
 const liveCloud = require('../services/liveCloud');
+const mailService = require('../services/mailService');
 
 const toMd5 = (str) => {
   if (!str) return '';
@@ -38,6 +39,24 @@ router.post('/send-otp', async (req, res) => {
       const cleanEmail = String(email || '').trim().toLowerCase();
       if (!cleanEmail || !cleanEmail.includes('@')) {
         return res.status(400).json({ success: false, message: 'Vui lòng nhập địa chỉ email hợp lệ!' });
+      }
+
+      if (mailService.isConfigured()) {
+        try {
+          const otpCode = String(crypto.randomInt(100000, 1000000));
+          const zenoCaptchaId = `zeno_otp_${crypto.randomBytes(12).toString('hex')}`;
+          await mailService.sendOtpEmail(cleanEmail, otpCode, { purpose: 'register' });
+          captchaCache.set(cleanEmail, { captchaId: zenoCaptchaId, otpCode, time: Date.now() });
+          captchaCache.set(cleanEmail.split('@')[0], { captchaId: zenoCaptchaId, otpCode, time: Date.now() });
+          return res.json({
+            success: true,
+            mode: 'ZENO_SMTP',
+            captchaId: zenoCaptchaId,
+            message: `Mã xác thực 6 số đã được gửi tới Hộp thư đến ${cleanEmail}!`
+          });
+        } catch (smtpErr) {
+          console.warn('[Public Send OTP SMTP Fallback]:', smtpErr.message);
+        }
       }
 
       console.log(`[Cloud OTP Email] Đang gửi yêu cầu mã OTP tới: ${cleanEmail}`);
@@ -177,8 +196,19 @@ router.post('/register', async (req, res) => {
 
     const md5Pass = toMd5(cleanPass);
 
-    // 1. GỌI API ĐĂNG KÝ TRỰC TIẾP TRÊN CLOUD HÃNG SUN WISE / SISELI
-    if (cleanEmail && effectiveCaptchaId) {
+    // 1. XÁC THỰC MÃ OTP ZENO HOẶC GỌI API ĐĂNG KÝ TRÊN CLOUD HÃNG
+    const cachedOtpEntry = (cleanEmail && captchaCache.get(cleanEmail)) || captchaCache.get(account);
+    const isZenoPublicOtp = String(effectiveCaptchaId || '').startsWith('zeno_otp_') || Boolean(cachedOtpEntry?.otpCode);
+    if (cleanEmail && isZenoPublicOtp) {
+      if (!cachedOtpEntry || (Date.now() - cachedOtpEntry.time > 10 * 60 * 1000) || String(cachedOtpEntry.otpCode) !== cleanCode) {
+        return res.status(400).json({
+          success: false,
+          message: 'Mã xác thực OTP không chính xác hoặc đã hết hạn. Vui lòng nhận mã mới!'
+        });
+      }
+      captchaCache.delete(cleanEmail);
+      siseliUserId = `ZENO-NATIVE-${Date.now()}`;
+    } else if (cleanEmail && effectiveCaptchaId) {
       console.log(`[Cloud Register Email] Đang đăng ký tài khoản [${account}] trên Cloud Hãng...`);
       let regRes = await siseliClient.post('/user/register/email', {
         account: account,
@@ -243,29 +273,31 @@ router.post('/register', async (req, res) => {
       }
     }
 
-    // 2. TỰ ĐỘNG ĐĂNG NHẬP VÀO CLOUD ĐỂ LẤY TOKEN THỰC TẾ
-    try {
-      let loginRes = await siseliClient.post('/login/account', {
-        account: account,
-        password: md5Pass
-      });
-
-      if (!loginRes.success || !loginRes.data || (loginRes.data.code !== 0 && !loginRes.data.accessToken)) {
-        loginRes = await siseliClient.post('/login/account', {
+    // 2. TỰ ĐỘNG ĐĂNG NHẬP VÀO CLOUD ĐỂ LẤY TOKEN THỰC TẾ (bỏ qua nếu dùng Zeno Native OTP siêu tốc)
+    if (!isZenoPublicOtp) {
+      try {
+        let loginRes = await siseliClient.post('/login/account', {
           account: account,
-          password: cleanPass
+          password: md5Pass
         });
-      }
 
-      if (loginRes.success && loginRes.data && (loginRes.data.code === 0 || loginRes.data.accessToken)) {
-        const data = loginRes.data.data || loginRes.data;
-        cloudAccessToken = data.accessToken || data.token || data.iotToken;
-        siseliUserId = String(data.userId || data.iotUserId || siseliUserId);
-        cloudRawUser = data;
-        console.log(`[Cloud Login Success]: Đã lấy Cloud Token thành công cho [${account}]: ${cloudAccessToken?.substring(0, 12)}...`);
+        if (!loginRes.success || !loginRes.data || (loginRes.data.code !== 0 && !loginRes.data.accessToken)) {
+          loginRes = await siseliClient.post('/login/account', {
+            account: account,
+            password: cleanPass
+          });
+        }
+
+        if (loginRes.success && loginRes.data && (loginRes.data.code === 0 || loginRes.data.accessToken)) {
+          const data = loginRes.data.data || loginRes.data;
+          cloudAccessToken = data.accessToken || data.token || data.iotToken;
+          siseliUserId = String(data.userId || data.iotUserId || siseliUserId);
+          cloudRawUser = data;
+          console.log(`[Cloud Login Success]: Đã lấy Cloud Token thành công cho [${account}]: ${cloudAccessToken?.substring(0, 12)}...`);
+        }
+      } catch (loginErr) {
+        console.warn('[Cloud Auto-Login Warn]:', loginErr.message);
       }
-    } catch (loginErr) {
-      console.warn('[Cloud Auto-Login Warn]:', loginErr.message);
     }
 
     const appToken = sessionToken.issue(account, 3);
@@ -321,6 +353,10 @@ router.post('/register', async (req, res) => {
       company: cleanType === 2 ? 'Đội Kỹ Thuật Lắp Đặt' : 'Gia đình',
       serialNumber: serialNumber || ''
     });
+    if (isZenoPublicOtp && deviceOwnership.data?.users?.[account.toLowerCase()]) {
+      deviceOwnership.data.users[account.toLowerCase()].zenoNativeAccount = true;
+      deviceOwnership.saveData();
+    }
 
     // 5. TỰ ĐỘNG THU NẠP TRẠM VÀ THIẾT BỊ TỪ CLOUD HÃNG VỀ CHO MASTER SUNGO.VN
     if (cloudAccessToken) {

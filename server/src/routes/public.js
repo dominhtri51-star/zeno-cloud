@@ -390,7 +390,7 @@ router.get('/area-codes', (req, res) => {
 
 // 4. Yêu cầu xóa tài khoản & dữ liệu công khai (Google Play & Apple Account Deletion Requirement)
 router.post('/request-delete-account', async (req, res) => {
-  const { identifier, reason } = req.body;
+  const { identifier, reason } = req.body || {};
   if (!identifier || !String(identifier).trim()) {
     return res.status(400).json({
       success: false,
@@ -398,13 +398,138 @@ router.post('/request-delete-account', async (req, res) => {
     });
   }
 
-  const cleanId = String(identifier).trim().toLowerCase();
-  console.log(`[Public Account Deletion Request] Nhận yêu cầu xóa tài khoản cho: ${cleanId} (Lý do: ${reason || 'Không có'})`);
+  const cleanId = String(identifier).trim().toLowerCase().slice(0, 150);
+  const cleanReason = String(reason || '').trim().slice(0, 500);
+  const now = new Date();
+  const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+  const rand = require('crypto').randomBytes(3).toString('hex').toUpperCase();
+  const requestCode = `ZENO-DEL-${ymd}-${rand}`;
+  const clientIp = String(req.headers['x-forwarded-for'] || req.ip || '127.0.0.1').split(',')[0].trim();
+
+  let persistedDb = false;
+  let persistedFile = false;
+
+  // 4a. Lưu vào PostgreSQL (tự khởi tạo bảng nếu chạy trên DB chưa migrate)
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS account_deletion_requests (
+        request_code VARCHAR(50) PRIMARY KEY,
+        identifier VARCHAR(150) NOT NULL,
+        reason TEXT,
+        status VARCHAR(30) DEFAULT 'PENDING',
+        client_ip VARCHAR(100),
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+        processed_at TIMESTAMP WITH TIME ZONE
+      );
+    `);
+    const ins = await pool.query(
+      `INSERT INTO account_deletion_requests (request_code, identifier, reason, status, client_ip, created_at)
+       VALUES ($1, $2, $3, 'PENDING', $4, $5)
+       RETURNING request_code`,
+      [requestCode, cleanId, cleanReason, clientIp, now]
+    );
+    if (ins && Array.isArray(ins.rows) && ins.rows.length > 0) {
+      persistedDb = true;
+    }
+  } catch (dbErr) {
+    console.warn('[Public Account Deletion DB Persist Warning]:', dbErr.message);
+  }
+
+  // 4b. Ghi bền vững xuống kho JSON cục bộ để không mất yêu cầu ngay cả khi chạy độc lập không DB
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const dataDir = path.join(__dirname, '../../data');
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    const reqFile = path.join(dataDir, 'deletion_requests.json');
+    let list = [];
+    if (fs.existsSync(reqFile)) {
+      try {
+        list = JSON.parse(fs.readFileSync(reqFile, 'utf8'));
+        if (!Array.isArray(list)) list = [];
+      } catch {
+        list = [];
+      }
+    }
+    list.push({
+      requestCode,
+      identifier: cleanId,
+      reason: cleanReason,
+      status: 'PENDING',
+      clientIp,
+      createdAt: now.toISOString()
+    });
+    fs.writeFileSync(reqFile, JSON.stringify(list, null, 2), 'utf8');
+    persistedFile = true;
+  } catch (fileErr) {
+    console.error('[Public Account Deletion File Persist Error]:', fileErr.message);
+  }
+
+  if (!persistedDb && !persistedFile) {
+    return res.status(503).json({
+      success: false,
+      message: 'Hệ thống lưu trữ đang bận tạm thời, chưa thể ghi nhận yêu cầu xóa. Vui lòng thử lại sau ít phút hoặc gửi email tới support@sungo.vn.'
+    });
+  }
+
+  console.log(`[Public Account Deletion Request] Mã ${requestCode} cho: ${cleanId}`);
 
   return res.json({
     success: true,
-    message: `Yêu cầu xóa tài khoản và dữ liệu cho [${identifier}] đã được tiếp nhận. Đội ngũ quản trị sẽ xác thực và tiến hành xóa vĩnh viễn toàn bộ dữ liệu trong vòng 24-48 giờ.`
+    requestCode,
+    status: 'PENDING',
+    message: `Yêu cầu xóa tài khoản [${identifier}] đã được lưu trữ với mã theo dõi ${requestCode}. Đội ngũ quản trị sẽ xác minh chủ sở hữu và xóa vĩnh viễn dữ liệu cá nhân trong vòng 24–48 giờ.`
   });
+});
+
+// 5. Tra cứu trạng thái mã yêu cầu xóa tài khoản
+router.get('/request-delete-account/:code', async (req, res) => {
+  const code = String(req.params.code || '').trim().toUpperCase();
+  if (!/^ZENO-DEL-\d{8}-[0-9A-F]{6}$/.test(code)) {
+    return res.status(400).json({ success: false, message: 'Mã theo dõi yêu cầu xóa không hợp lệ.' });
+  }
+
+  try {
+    const dbRes = await pool.query(
+      'SELECT request_code, status, created_at, processed_at FROM account_deletion_requests WHERE request_code = $1 LIMIT 1',
+      [code]
+    );
+    if (dbRes?.rows?.length > 0) {
+      const r = dbRes.rows[0];
+      return res.json({
+        success: true,
+        requestCode: r.request_code,
+        status: r.status,
+        createdAt: r.created_at,
+        processedAt: r.processed_at
+      });
+    }
+  } catch {
+    // Fallback xuống file
+  }
+
+  try {
+    const fs = require('fs');
+    const path = require('path');
+    const reqFile = path.join(__dirname, '../../data/deletion_requests.json');
+    if (fs.existsSync(reqFile)) {
+      const list = JSON.parse(fs.readFileSync(reqFile, 'utf8'));
+      const found = Array.isArray(list) ? list.find((x) => x.requestCode === code) : null;
+      if (found) {
+        return res.json({
+          success: true,
+          requestCode: found.requestCode,
+          status: found.status,
+          createdAt: found.createdAt,
+          processedAt: found.processedAt || null
+        });
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return res.status(404).json({ success: false, message: 'Không tìm thấy mã yêu cầu xóa này.' });
 });
 
 module.exports = router;

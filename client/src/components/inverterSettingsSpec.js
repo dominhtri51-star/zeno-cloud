@@ -208,7 +208,7 @@ export const SCREENS = [
   }
 ];
 
-export const TOU_ROWS = [1, 2, 3, 4, 5].map(i => ({
+export const TOU_ROWS = [1, 2, 3, 4, 5, 6].map(i => ({
   i,
   begin: `TIME${i}BeginTime`,
   end: `TIME${i}EndTime`,

@@ -16,7 +16,7 @@ async function ensureInit() {
     throw new Error('Cấu hình Wi-Fi qua Bluetooth chỉ hoạt động trực tiếp trên ứng dụng di động Zeno Solar.');
   }
   if (!initialized) {
-    await BleClient.initialize({ androidNeverForLocation: false });
+    await BleClient.initialize({ androidNeverForLocation: true });
     initialized = true;
   }
   if (!(await BleClient.isEnabled())) {

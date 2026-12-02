@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bluetooth, Wifi, RefreshCw, CheckCircle2, AlertCircle, Lock, Eye, EyeOff,
-  ChevronRight, Loader2, Radio, ArrowLeft, Signal, Link2, X
+  ChevronRight, Loader2, Radio, ArrowLeft, Signal, Link2, X, QrCode
 } from 'lucide-react';
 import { DtuSession } from '../services/dtu/dtuProtocol';
 import { provisionWifi, STEP } from '../services/dtu/wifiProvision';
 import { scanDtus, connectDtu, isBleAvailable } from '../services/dtu/dtuBle';
+import { isUdpAvailable, getWifiInfo, openSoftApTransport } from '../services/dtu/dtuUdp';
 import { useAuth } from '../contexts/AuthContext';
+import QrScannerModal from './QrScannerModal';
 
 /**
  * Cấu hình Wi-Fi cho datalogger — cùng giao thức với app Sun Wise.
@@ -35,6 +37,7 @@ export default function DtuWifiSetup({ isDark, onUseDtu, onDtuDetected }) {
   const pendingRef = useRef(null);
   const setPendingTransport = (t) => { pendingRef.current = t; setPendingTransportState(t); };
   const [bleKey, setBleKey] = useState('');
+  const [qrOpen, setQrOpen] = useState(false);
 
   // Wi-Fi
   const [ssidList, setSsidList] = useState(null);
@@ -132,6 +135,46 @@ export default function DtuWifiSetup({ isDark, onUseDtu, onDtuDetected }) {
     } catch (e) {
       setStage('scan');
       setError(e.message || 'Kết nối Bluetooth thất bại.');
+    }
+  }
+
+  // ---------------- SoftAP (UDP 10.10.100.254:58899 trên Android) ----------------
+  async function startSoftAp() {
+    await cleanup();
+    setMode('softap');
+    setIsVirtualSession(false);
+    setStage('connecting');
+    setError('');
+    setInfo('Đang tìm datalogger trên mạng Wi-Fi nội bộ…');
+    try {
+      const wi = await getWifiInfo();
+      if (!wi.onWifi) {
+        throw new Error('Điện thoại chưa kết nối Wi-Fi. Hãy vào Cài đặt > Wi-Fi, chọn mạng do datalogger phát (mật khẩu in trên tem) rồi thử lại.');
+      }
+      if (wi.ip && !wi.ip.startsWith('10.10.100.')) {
+        log(`IP điện thoại ${wi.ip} — lưu ý kiểm tra đã vào đúng Wi-Fi của datalogger chưa`);
+      }
+      const transport = await openSoftApTransport({ log });
+      const beaconId = await new Promise((resolve) => {
+        const off = transport.onText((t) => {
+          try {
+            const j = JSON.parse(t);
+            if (j?.CID === 30030 && j.DTUID) { off(); resolve(String(j.DTUID)); }
+          } catch { /* gói mã hóa */ }
+        });
+        setTimeout(() => { off(); resolve(''); }, 6000);
+      });
+      if (beaconId) {
+        await beginSession(transport, beaconId, false);
+      } else {
+        log('Chưa nhận được gói chào tự động, chuyển sang nhập hoặc quét QR mã DTU');
+        setPendingTransport(transport);
+        setStage('dtuid');
+        setInfo('');
+      }
+    } catch (e) {
+      setStage('scan');
+      setError(e.message || 'Không kết nối được datalogger qua Wi-Fi SoftAP.');
     }
   }
 
@@ -283,7 +326,17 @@ export default function DtuWifiSetup({ isDark, onUseDtu, onDtuDetected }) {
           </div>
           {!scanning && (
             <button type="button" onClick={startBle} className={`${btnPrimary} w-full !py-3 flex items-center justify-center gap-2`}>
-              <RefreshCw className="w-4 h-4" /> Tìm lại
+              <RefreshCw className="w-4 h-4" /> Tìm lại qua Bluetooth
+            </button>
+          )}
+          {isUdpAvailable() && (
+            <button
+              type="button"
+              onClick={startSoftAp}
+              className={`${btnGhost} w-full !py-2.5 flex items-center justify-center gap-2`}
+            >
+              <Wifi className="w-4 h-4 text-teal-500" />
+              <span>Cách 2: Kết nối qua Wi-Fi do Datalogger phát (SoftAP)</span>
             </button>
           )}
           {allowVirtualDtu && !devices.some(d => d.isDtu) && (
@@ -301,10 +354,23 @@ export default function DtuWifiSetup({ isDark, onUseDtu, onDtuDetected }) {
 
       {stage === 'dtuid' && (
         <div className={`${card} space-y-3`}>
-          <div className={title}>Nhập mã DTU trên tem datalogger</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className={title}>Nhập hoặc quét mã DTU trên tem</div>
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              className={`${btnGhost} !py-1.5 !px-3 flex items-center gap-1.5`}
+            >
+              <QrCode className="w-3.5 h-3.5 text-cyan-500" />
+              <span>Quét QR</span>
+            </button>
+          </div>
           <p className={muted}>Khóa mã hóa lệnh được tính từ mã DTU, nên phải nhập đúng (thường 20 chữ số).</p>
           <input className={input} inputMode="numeric" value={dtuIdInput} onChange={e => setDtuIdInput(e.target.value)} placeholder="VD: 12345678901234567890" />
-          <button type="button" onClick={submitDtuId} className={btnPrimary}>Tiếp tục</button>
+          <div className="flex gap-2">
+            <button type="button" onClick={submitDtuId} className={`${btnPrimary} flex-1`}>Tiếp tục</button>
+            <button type="button" onClick={resetAll} className={btnGhost}>Quay lại</button>
+          </div>
         </div>
       )}
 
@@ -398,6 +464,17 @@ export default function DtuWifiSetup({ isDark, onUseDtu, onDtuDetected }) {
           <pre className="whitespace-pre-wrap mt-1 max-h-40 overflow-y-auto">{logLines.join('\n')}</pre>
         </details>
       )}
+
+      <QrScannerModal
+        isOpen={qrOpen}
+        onClose={() => setQrOpen(false)}
+        isDark={isDark}
+        allowSampleDemo={allowVirtualDtu}
+        onDetected={(code) => {
+          setDtuIdInput(code);
+          setError('');
+        }}
+      />
     </div>
   );
 }

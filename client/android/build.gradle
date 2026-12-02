@@ -40,6 +40,16 @@ subprojects {
                 }
             }
         }
+        if (project.extensions.findByName('java') != null) {
+            project.extensions.findByName('java').toolchain {
+                languageVersion = JavaLanguageVersion.of(17)
+            }
+        }
+        if (project.extensions.findByName('kotlin') != null) {
+            try {
+                project.extensions.findByName('kotlin').jvmToolchain(17)
+            } catch (Exception ignored) {}
+        }
         tasks.matching { it.name.contains("Kotlin") }.configureEach {
             if (it.hasProperty('kotlinOptions')) {
                 it.kotlinOptions {

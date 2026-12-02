@@ -111,6 +111,27 @@ CREATE TABLE IF NOT EXISTS deleted_records (
     PRIMARY KEY (record_type, record_key)
 );
 
+-- 10. Bảng Tiếp Nhận Yêu Cầu Xóa Tài Khoản & Dữ Liệu Qua Web (Chuẩn Google Play Data Safety & Apple 5.1.1v)
+CREATE TABLE IF NOT EXISTS account_deletion_requests (
+    request_code VARCHAR(50) PRIMARY KEY,
+    identifier VARCHAR(150) NOT NULL,
+    reason TEXT,
+    status VARCHAR(30) DEFAULT 'PENDING', -- PENDING | COMPLETED | REJECTED
+    client_ip VARCHAR(100),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    processed_at TIMESTAMP WITH TIME ZONE
+);
+
+-- 11. Bảng Đăng Ký Nhận Thông Báo Đẩy Cảnh Báo Sự Cố (FCM Android & APNs iOS)
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    subscription_id VARCHAR(120) PRIMARY KEY,
+    account VARCHAR(120) NOT NULL,
+    platform VARCHAR(30) NOT NULL,
+    push_token TEXT,
+    prefs JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Tự động cập nhật sequence nếu có
 DO $$
 BEGIN

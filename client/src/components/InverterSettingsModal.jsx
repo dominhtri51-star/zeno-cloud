@@ -490,29 +490,219 @@ export default function InverterSettingsModal({ station, isOpen, onClose, readOn
         </>) });
     }
     if (se.type === 'tou') {
-      const keys = ['TOUEnable', ...TOU_ROWS.flatMap(r => [r.begin, r.end, r.grid, r.dis])];
-      return Box({ title: null, children: (<>
-          <button type="button" disabled={readOnly} onClick={() => setVal('TOUEnable', String(cur('TOUEnable')) === '1' ? '0' : '1')} className="flex items-center gap-2 mb-3">
-            <Check on={String(cur('TOUEnable')) === '1'} /><span className="text-[15px] text-white">Bật TOU</span>{StatusDot({ k: "TOUEnable" })}
-          </button>
+      const activeRows = TOU_ROWS.filter(r => r.i <= 5 || has(r.begin));
+      const keys = ['TOUEnable', ...activeRows.flatMap(r => [r.begin, r.end, r.grid, r.dis])];
+      const touOn = String(cur('TOUEnable')) === '1';
+
+      const toMins = (hhmm) => {
+        const m = String(hhmm || '').match(/^(\d{1,2}):(\d{2})/);
+        if (!m) return null;
+        return Math.min(1440, Math.max(0, Number(m[1]) * 60 + Number(m[2])));
+      };
+
+      // Tách dải phút trên thanh 24h (hỗ trợ cả khung giờ vắt qua nửa đêm VD 22:00 -> 04:00)
+      const segmentsForRow = (r) => {
+        const s = toMins(cur(r.begin));
+        const e = toMins(cur(r.end));
+        const g = String(cur(r.grid)) === '1';
+        const d = String(cur(r.dis)) === '1';
+        if (s === null || e === null || s === e || (!g && !d)) return [];
+        const mode = g && d ? 'CONFLICT' : g ? 'CHARGE' : 'DISCHARGE';
+        if (e > s) return [{ start: s, end: e, mode, slot: r.i }];
+        return [
+          { start: s, end: 1440, mode, slot: r.i },
+          { start: 0, end: e, mode, slot: r.i }
+        ];
+      };
+
+      const allSegments = activeRows.flatMap(segmentsForRow);
+      const conflictSlots = activeRows.filter(
+        r => String(cur(r.grid)) === '1' && String(cur(r.dis)) === '1'
+      );
+
+      const applyPreset = (presetId) => {
+        if (readOnly) return;
+        const next = { TOUEnable: '1' };
+        const setSlot = (idx, b, e, g, d) => {
+          const row = activeRows.find(x => x.i === idx);
+          if (!row) return;
+          if (has(row.begin)) next[row.begin] = b;
+          if (has(row.end)) next[row.end] = e;
+          if (has(row.grid)) next[row.grid] = g;
+          if (has(row.dis)) next[row.dis] = d;
+        };
+
+        if (presetId === 'HOME_SELF_USE') {
+          // Hộ gia đình: Ban ngày sạc từ PV (tắt sạc lưới), chiều tối & đêm xả pin nuôi tải nhà
+          setSlot(1, '00:00', '06:00', '0', '1');
+          setSlot(2, '06:00', '17:00', '0', '0');
+          setSlot(3, '17:00', '22:00', '0', '1');
+          setSlot(4, '22:00', '23:59', '0', '1');
+          setSlot(5, '00:00', '00:00', '0', '0');
+          setSlot(6, '00:00', '00:00', '0', '0');
+        } else if (presetId === 'EVN_PEAK_VALLEY') {
+          // Kinh doanh 3 khung giờ EVN: Sạc lưới thấp điểm (22h-04h), Xả pin giờ cao điểm (09h30-11h30 & 17h00-20h00)
+          setSlot(1, '00:00', '04:00', '1', '0');
+          setSlot(2, '09:30', '11:30', '0', '1');
+          setSlot(3, '17:00', '20:00', '0', '1');
+          setSlot(4, '20:00', '22:00', '0', '1');
+          setSlot(5, '22:00', '23:59', '1', '0');
+          setSlot(6, '04:00', '09:30', '0', '0');
+        } else if (presetId === 'STORM_BACKUP') {
+          // Dự phòng mưa bão / cúp điện: Sạc lưới giữ đầy pin, khóa xả khi còn lưới EVN
+          setSlot(1, '00:00', '06:00', '1', '0');
+          setSlot(2, '06:00', '12:00', '1', '0');
+          setSlot(3, '12:00', '18:00', '1', '0');
+          setSlot(4, '18:00', '23:59', '1', '0');
+          setSlot(5, '00:00', '00:00', '0', '0');
+          setSlot(6, '00:00', '00:00', '0', '0');
+        }
+
+        setEdits(prev => ({ ...prev, ...next }));
+        showToast('Đã nạp mẫu lịch TOU — bấm "cài" rồi "Chắc?" để ghi xuống biến tần!', 'ok');
+      };
+
+      return Box({ title: 'Lịch Sạc / Xả Theo Khung Giờ (Time-of-Use)', children: (<>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <button
+              type="button"
+              disabled={readOnly}
+              onClick={() => setVal('TOUEnable', touOn ? '0' : '1')}
+              className="flex items-center gap-2"
+            >
+              <Check on={touOn} />
+              <span className="text-[15px] font-bold text-white">Kích hoạt chạy theo giờ (TOU)</span>
+              {StatusDot({ k: 'TOUEnable' })}
+            </button>
+            <span className="text-[11px] px-2 py-0.5 rounded-full bg-black/25 text-teal-200 font-semibold">
+              {activeRows.length} khung giờ khả dụng
+            </span>
+          </div>
+
+          {/* Bộ Mẫu Cài Nhanh 1 Chạm Chuẩn EVN Việt Nam */}
+          {!readOnly && (
+            <div className="mb-3.5 p-2.5 rounded-xl bg-black/20 border border-white/15 space-y-2">
+              <div className="text-[11px] font-bold text-teal-200 uppercase tracking-wider">
+                Mẫu cấu hình thông minh 1 chạm (chuẩn biểu giá EVN):
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => applyPreset('HOME_SELF_USE')}
+                  className="px-2.5 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-300/40 text-left transition cursor-pointer"
+                >
+                  <div className="text-xs font-bold text-emerald-200">🏠 Hộ Gia Đình Tự Dùng</div>
+                  <div className="text-[10px] text-white/75">Sạc PV ngày · Xả pin tối 17h–06h</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset('EVN_PEAK_VALLEY')}
+                  className="px-2.5 py-2 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-300/40 text-left transition cursor-pointer"
+                >
+                  <div className="text-xs font-bold text-cyan-200">⚡ Kinh Doanh 3 Giá EVN</div>
+                  <div className="text-[10px] text-white/75">Sạc thấp điểm · Xả cao điểm 9h30 & 17h</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyPreset('STORM_BACKUP')}
+                  className="px-2.5 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-300/40 text-left transition cursor-pointer"
+                >
+                  <div className="text-xs font-bold text-amber-200">🛡️ Dự Phòng Mưa Bão</div>
+                  <div className="text-[10px] text-white/75">Giữ pin 100% dự phòng mất lưới</div>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Thanh Biểu Đồ 24 Giờ Trực Quan (Peak–Valley Visual Bar) */}
+          <div className="mb-4 p-3 rounded-xl bg-slate-900/75 border border-white/15 space-y-2">
+            <div className="flex items-center justify-between text-[11px] text-white/80 flex-wrap gap-2">
+              <span className="font-bold flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 text-teal-300" /> Sơ đồ phân bổ 24 giờ trong ngày
+              </span>
+              <div className="flex items-center gap-3 text-[10px]">
+                <span className="inline-flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-sm bg-emerald-400 inline-block" /> Sạc lưới</span>
+                <span className="inline-flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-sm bg-purple-400 inline-block" /> Xả pin</span>
+                <span className="inline-flex items-center gap-1"><i className="w-2.5 h-2.5 rounded-sm bg-rose-500/50 inline-block" /> Cao điểm EVN</span>
+              </div>
+            </div>
+
+            {/* Nền đánh dấu giờ Cao điểm EVN (09:30-11:30 & 17:00-20:00) + Thanh hoạt động */}
+            <div className="relative h-7 rounded-lg bg-slate-800 overflow-hidden border border-slate-600">
+              {/* Đánh dấu nền giờ cao điểm EVN */}
+              <div
+                title="Giờ cao điểm sáng EVN (09:30–11:30)"
+                style={{ left: `${(570 / 1440) * 100}%`, width: `${(120 / 1440) * 100}%` }}
+                className="absolute inset-y-0 bg-rose-500/20 border-x border-rose-400/30"
+              />
+              <div
+                title="Giờ cao điểm tối EVN (17:00–20:00)"
+                style={{ left: `${(1020 / 1440) * 100}%`, width: `${(180 / 1440) * 100}%` }}
+                className="absolute inset-y-0 bg-rose-500/20 border-x border-rose-400/30"
+              />
+              {/* Các đoạn Sạc / Xả người dùng cài */}
+              {touOn && allSegments.map((seg, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    left: `${(seg.start / 1440) * 100}%`,
+                    width: `${Math.max(0.8, ((seg.end - seg.start) / 1440) * 100)}%`
+                  }}
+                  className={`absolute top-1 bottom-1 rounded ${
+                    seg.mode === 'CONFLICT'
+                      ? 'bg-amber-400/90'
+                      : seg.mode === 'CHARGE'
+                        ? 'bg-emerald-400/90'
+                        : 'bg-purple-400/90'
+                  }`}
+                  title={`Khung #${seg.slot}: ${seg.mode === 'CHARGE' ? 'Sạc lưới' : seg.mode === 'DISCHARGE' ? 'Xả pin' : 'Trùng Sạc & Xả'}`}
+                />
+              ))}
+              {!touOn && (
+                <div className="absolute inset-0 flex items-center justify-center text-[11px] text-white/60 font-medium">
+                  Đang tắt TOU — Biến tần chạy tự động theo Chế độ H.Động
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-between text-[10px] font-mono text-white/60 px-0.5">
+              <span>00h</span>
+              <span>04h</span>
+              <span>08h</span>
+              <span>12h</span>
+              <span>16h</span>
+              <span>20h</span>
+              <span>24h</span>
+            </div>
+          </div>
+
+          {conflictSlots.length > 0 && (
+            <div className="mb-3 p-2.5 rounded-lg bg-amber-500/25 border border-amber-300/50 text-[12px] text-amber-100 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>
+                Lưu ý: Khung <b>#{conflictSlots.map(x => x.i).join(', #')}</b> đang tích chọn đồng thời cả <b>Sạc lưới</b> và <b>Xả lưu trữ</b>. Nên chỉ bật 1 trong 2 cho mỗi khung giờ.
+              </span>
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-white">
-              <thead><tr className="text-white/90">
-                <th className="text-left font-medium py-1 pr-2">STT</th><th className="font-medium">Giờ bắt đầu</th><th className="font-medium">Giờ kết thúc</th>
+              <thead><tr className="text-white/90 border-b border-white/15">
+                <th className="text-left font-medium py-1.5 pr-2">Khung</th><th className="font-medium">Bắt đầu</th><th className="font-medium">Kết thúc</th>
                 <th className="font-medium">Sạc lưới</th><th className="font-medium">Xả lưu trữ</th>
               </tr></thead>
               <tbody>
-                {TOU_ROWS.map(r => (
-                  <tr key={r.i}>
-                    <td className="py-1.5 pr-2">{r.i}</td>
+                {activeRows.map(r => (
+                  <tr key={r.i} className="border-b border-white/5 last:border-b-0">
+                    <td className="py-2 pr-2 font-bold text-teal-200">#{r.i}</td>
                     {[r.begin, r.end].map(k => (
-                      <td key={k} className="text-center">
-                        <input type="time" disabled={readOnly} value={String(cur(k)).slice(0, 5)} onChange={e => setVal(k, e.target.value)}
+                      <td key={k} className="text-center py-1.5">
+                        <input type="time" disabled={readOnly} value={String(cur(k) || '00:00').slice(0, 5)} onChange={e => setVal(k, e.target.value)}
                           className={`w-24 px-1 py-1 rounded-md text-center font-semibold text-white outline-none ${isChanged(k) ? 'bg-amber-500' : 'bg-blue-600'}`} />
                       </td>
                     ))}
                     {[r.grid, r.dis].map(k => (
-                      <td key={k} className="text-center">
+                      <td key={k} className="text-center py-1.5">
                         <button type="button" disabled={readOnly} onClick={() => setVal(k, String(cur(k)) === '1' ? '0' : '1')} className="inline-flex"><Check on={String(cur(k)) === '1'} /></button>
                       </td>
                     ))}

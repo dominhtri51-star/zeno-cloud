@@ -23,3 +23,5 @@ server/public/*.aab
 server/public/*.apk
 server/public/store_screenshots
 client/dist
+appstore_assets
+playstore_assets

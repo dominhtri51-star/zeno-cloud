@@ -18,6 +18,9 @@ export const BLE_NOTIFY_CHAR = '0000fed6-0000-1000-8000-00805f9b34fb';
 export const BLE_NAME_PREFIX = 'SSL_';
 /** BleHelper.doFrags: field_67 (MTU) không bao giờ được gán => 21 - 3 = 18 byte dữ liệu mỗi gói */
 export const BLE_FRAG_PAYLOAD = 18;
+export const SOFTAP_IP = '10.10.100.254';
+export const UDP_LOCAL_PORT = 58898;
+export const UDP_REMOTE_PORT = 58899;
 
 
 /** Mã lệnh (gửi -> nhận), thời gian chờ mặc định 3000 ms, số lần thử lại như app gốc */

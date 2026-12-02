@@ -129,14 +129,15 @@ app.use('/api/public', require('./routes/public'));
 app.use('/api/stations', require('./routes/stations'));
 app.use('/api/alarms', require('./routes/alarms'));
 app.use('/api/end-users', require('./routes/endUsers'));
+app.use('/api/notifications', require('./routes/notifications'));
 
 // Health check & Diagnostics API
 app.get('/api/health', (req, res) => {
   res.json({
     status: 'UP',
     app: 'Zeno Solar Dealer & Customer Portal',
-    version: '1.2.1',
-    deployId: '2026-12-01-otp-register-fix-v6',
+    version: '1.3.0',
+    deployId: '2026-12-02-v1.3.0-playstore-tou-push-v7',
     nodeVersion: process.version,
     siseliCloud: config.siseli.baseUrl,
     database: 'PostgreSQL (zeno_solar:5432)',

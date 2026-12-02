@@ -15,5 +15,9 @@ server/node_modules/
 server/data/sessions.json
 server/data/.session_secret
 server/data/device_configs.json
+server/data/deletion_requests.json
+server/data/push_subscriptions.json
+client/android/keystore.properties
+keystore.properties
 _backup_truoc_khi_sua*/
 registers_export/

@@ -4,7 +4,7 @@ import {
   Wifi, RefreshCw, Radio, Server, Check, ArrowRight, ArrowLeft,
   Signal, ExternalLink, HelpCircle, Laptop, Smartphone, Home, Bluetooth,
   Search, ChevronRight, Activity, Wrench, MapPin, Zap, UserCheck, Link2,
-  Battery, SlidersHorizontal, SignalHigh
+  Battery, SlidersHorizontal, SignalHigh, QrCode
 } from 'lucide-react';
 import api from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
@@ -14,10 +14,13 @@ import { scanDtus, isBleAvailable } from '../services/dtu/dtuBle';
 import { pushBackHandler } from '../platform/nativeLifecycle';
 
 const DtuWifiSetup = lazy(() => import('./DtuWifiSetup'));
+const QrScannerModal = lazy(() => import('./QrScannerModal'));
 
 export default function ClaimDeviceModal({ isOpen, onClose, onSuccess }) {
-  const { user } = useAuth();
+  const { user, mode: authMode } = useAuth();
   const { isDark } = useTheme();
+  const allowSampleQr = authMode === 'DEMO' || authMode === 'REVIEW_DEMO';
+  const [qrTarget, setQrTarget] = useState(null); // 'dtu' | 'sn' | null
   const currentAccount = user?.account || user?.username || 'khach_hang';
   const isHomeowner = user?.role === 'homeowner' || user?.role === 'customer' || user?.userType === 3;
 
@@ -435,12 +438,26 @@ export default function ClaimDeviceModal({ isOpen, onClose, onSuccess }) {
               <div className="space-y-1.5">
                 <label className={`text-xs font-bold flex items-center justify-between ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
                   <span>Mã DTU Datalogger:</span>
-                  <span className="text-[10px] text-amber-500 font-semibold">* Tự điền từ Bluetooth hoặc tem máy</span>
+                  <span className="text-[10px] text-amber-500 font-semibold">* Tự điền từ QR, Bluetooth hoặc tem máy</span>
                 </label>
-                <button type="button" onClick={startClaimBleScan} disabled={claimScan.on}
-                  className="w-full py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-cyan-500 to-teal-500 text-white flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer">
-                  <Bluetooth className="w-4 h-4" /> {claimScan.on ? 'Đang tìm datalogger gần bạn…' : 'Quét Bluetooth để tự điền mã DTU'}
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button type="button" onClick={startClaimBleScan} disabled={claimScan.on}
+                    className="w-full py-2.5 px-3 rounded-xl text-xs font-bold bg-gradient-to-r from-cyan-500 to-teal-500 text-white flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer">
+                    <Bluetooth className="w-4 h-4 shrink-0" /> <span>{claimScan.on ? 'Đang tìm gần bạn…' : 'Quét Bluetooth'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQrTarget('dtu')}
+                    className={`w-full py-2.5 px-3 rounded-xl text-xs font-bold border flex items-center justify-center gap-2 cursor-pointer transition ${
+                      isDark
+                        ? 'border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300'
+                        : 'border-cyan-300 bg-cyan-50 hover:bg-cyan-100 text-cyan-700'
+                    }`}
+                  >
+                    <QrCode className="w-4 h-4 shrink-0" />
+                    <span>Quét tem QR / Mã vạch</span>
+                  </button>
+                </div>
                 {claimScan.err && <p className="text-[11px] text-red-500">{claimScan.err}</p>}
                 {claimScan.list.map(d => (
                   <button key={d.deviceId} type="button" onClick={() => pickClaimDtu(d)}
@@ -485,9 +502,22 @@ export default function ClaimDeviceModal({ isOpen, onClose, onSuccess }) {
 
               {/* Số Serial Inverter */}
               <div className="space-y-1.5">
-                <label className={`text-xs font-bold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
-                  Mã Serial Number Biến Tần (SN):
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className={`text-xs font-bold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
+                    Mã Serial Number Biến Tần (SN):
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setQrTarget('sn')}
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border flex items-center gap-1 cursor-pointer ${
+                      isDark
+                        ? 'border-slate-700 bg-slate-900 hover:bg-slate-800 text-cyan-300'
+                        : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-cyan-700'
+                    }`}
+                  >
+                    <QrCode className="w-3 h-3" /> Quét SN
+                  </button>
+                </div>
                 <input
                   type="text"
                   value={serialNumber}
@@ -530,6 +560,27 @@ export default function ClaimDeviceModal({ isOpen, onClose, onSuccess }) {
           )}
 
         </div>
+
+        {qrTarget && (
+          <Suspense fallback={null}>
+            <QrScannerModal
+              isOpen={Boolean(qrTarget)}
+              onClose={() => setQrTarget(null)}
+              isDark={isDark}
+              allowSampleDemo={allowSampleQr}
+              onDetected={(code) => {
+                if (qrTarget === 'sn') {
+                  setSerialNumber(code);
+                } else {
+                  setDtuCode(code);
+                  setError('');
+                  handleLookupDtu(code);
+                }
+                setQrTarget(null);
+              }}
+            />
+          </Suspense>
+        )}
 
       </div>
     </div>

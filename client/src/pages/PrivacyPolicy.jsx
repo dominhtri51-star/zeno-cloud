@@ -34,7 +34,7 @@ export default function PrivacyPolicy({ onBack }) {
           </div>
           <div>
             <h1 className="text-xl sm:text-2xl font-black text-white">Chính Sách Quyền Riêng Tư (Privacy Policy)</h1>
-            <p className="text-xs text-slate-400 mt-0.5">Ứng Dụng Zeno Solar • Phiên bản áp dụng: v1.2.0</p>
+            <p className="text-xs text-slate-400 mt-0.5">Ứng Dụng Zeno Solar • Phiên bản áp dụng: v1.3.0 (iOS & Android)</p>
           </div>
         </div>
 

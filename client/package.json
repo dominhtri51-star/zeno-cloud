@@ -1,14 +1,14 @@
 {
   "name": "zeno-client",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "VITE_TARGET_PLATFORM=web vite build",
     "build:web": "VITE_TARGET_PLATFORM=web vite build",
     "build:ios": "VITE_TARGET_PLATFORM=ios vite build && rm -rf dist/sw.js dist/play_store_feature_graphic_1024x500.png dist/store_screenshots && npx cap sync ios",
-    "build:android": "VITE_TARGET_PLATFORM=android vite build && rm -rf dist/sw.js dist/store_screenshots && npx cap sync android",
+    "build:android": "VITE_TARGET_PLATFORM=android vite build && rm -rf dist/sw.js dist/play_store_feature_graphic_1024x500.png dist/store_screenshots && npx cap sync android",
     "sync:ios": "npx cap sync ios",
     "sync:android": "npx cap sync android",
     "preview": "vite preview"
@@ -21,6 +21,8 @@
     "@capacitor/core": "^8.5.1",
     "@capacitor/ios": "^8.5.1",
     "@capacitor/keyboard": "^8.0.5",
+    "@capacitor/local-notifications": "^8.3.1",
+    "@capacitor/push-notifications": "^8.1.3",
     "@capacitor/splash-screen": "^8.0.2",
     "@capacitor/status-bar": "^8.0.3",
     "axios": "^1.7.9",

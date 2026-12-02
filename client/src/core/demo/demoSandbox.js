@@ -314,7 +314,32 @@ const DEMO_REGISTER_CONFIG = [
   { key: 'MaximumBatteryDischargeCurrent', value: '100', valueDisplay: '100', unit: 'A' },
   { key: 'BatteryDischargeCurrentInGrid', value: '80', valueDisplay: '80', unit: 'A' },
   { key: 'outputVoltageSettings', value: '230', valueDisplay: '230V', unit: 'V' },
-  { key: 'outputFrequencySetting', value: '0', valueDisplay: '50Hz', unit: 'Hz' }
+  { key: 'outputFrequencySetting', value: '0', valueDisplay: '50Hz', unit: 'Hz' },
+  { key: 'TOUEnable', value: '1', valueDisplay: 'Bật', unit: '' },
+  { key: 'TIME1BeginTime', value: '00:00', valueDisplay: '00:00', unit: '' },
+  { key: 'TIME1EndTime', value: '04:00', valueDisplay: '04:00', unit: '' },
+  { key: 'GridChargingPeriod1Enable', value: '1', valueDisplay: 'Bật', unit: '' },
+  { key: 'BatteryDischargingPeriod1Enable', value: '0', valueDisplay: 'Tắt', unit: '' },
+  { key: 'TIME2BeginTime', value: '09:30', valueDisplay: '09:30', unit: '' },
+  { key: 'TIME2EndTime', value: '11:30', valueDisplay: '11:30', unit: '' },
+  { key: 'GridChargingPeriod2Enable', value: '0', valueDisplay: 'Tắt', unit: '' },
+  { key: 'BatteryDischargingPeriod2Enable', value: '1', valueDisplay: 'Bật', unit: '' },
+  { key: 'TIME3BeginTime', value: '17:00', valueDisplay: '17:00', unit: '' },
+  { key: 'TIME3EndTime', value: '20:00', valueDisplay: '20:00', unit: '' },
+  { key: 'GridChargingPeriod3Enable', value: '0', valueDisplay: 'Tắt', unit: '' },
+  { key: 'BatteryDischargingPeriod3Enable', value: '1', valueDisplay: 'Bật', unit: '' },
+  { key: 'TIME4BeginTime', value: '20:00', valueDisplay: '20:00', unit: '' },
+  { key: 'TIME4EndTime', value: '22:00', valueDisplay: '22:00', unit: '' },
+  { key: 'GridChargingPeriod4Enable', value: '0', valueDisplay: 'Tắt', unit: '' },
+  { key: 'BatteryDischargingPeriod4Enable', value: '1', valueDisplay: 'Bật', unit: '' },
+  { key: 'TIME5BeginTime', value: '22:00', valueDisplay: '22:00', unit: '' },
+  { key: 'TIME5EndTime', value: '23:59', valueDisplay: '23:59', unit: '' },
+  { key: 'GridChargingPeriod5Enable', value: '1', valueDisplay: 'Bật', unit: '' },
+  { key: 'BatteryDischargingPeriod5Enable', value: '0', valueDisplay: 'Tắt', unit: '' },
+  { key: 'TIME6BeginTime', value: '04:00', valueDisplay: '04:00', unit: '' },
+  { key: 'TIME6EndTime', value: '09:30', valueDisplay: '09:30', unit: '' },
+  { key: 'GridChargingPeriod6Enable', value: '0', valueDisplay: 'Tắt', unit: '' },
+  { key: 'BatteryDischargingPeriod6Enable', value: '0', valueDisplay: 'Tắt', unit: '' }
 ];
 
 function getRoleFromToken(token) {
@@ -639,6 +664,21 @@ export async function handleDemoRequest(config) {
         { account: 'demo.daily', name: 'Kỹ Thuật Solar Miền Nam (Demo)' },
         { account: 'demo.daily2', name: 'Đại Lý Tây Nguyên (Demo)' }
       ]
+    };
+  }
+
+  if (pathname.startsWith('/notifications')) {
+    return {
+      success: true,
+      deviceCount: 1,
+      prefs: {
+        enabled: true,
+        gridOutage: true,
+        lowBattery: true,
+        highTemp: true,
+        dtuOffline: true
+      },
+      gateways: { fcmReady: true, apnsReady: true, localNativeReady: true }
     };
   }
 

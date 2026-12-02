@@ -2,11 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { 
   Lock, KeyRound, User, Shield, Server, Globe, Clock, 
   CheckCircle2, AlertCircle, RefreshCw, Cpu, Zap, Building, 
-  ShieldCheck, Smartphone, Mail, Info, Palette, Sun, Moon, Sparkles, Check, LogOut, Trash2, FileText
+  ShieldCheck, Smartphone, Mail, Info, Palette, Sun, Moon, Sparkles, Check, LogOut, Trash2, FileText, Bell
 } from 'lucide-react';
 import { authService } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
+import PushNotificationCard from '../components/PushNotificationCard';
 
 export default function Settings({ onNavigate }) {
   const { user, logout } = useAuth();
@@ -191,6 +192,19 @@ export default function Settings({ onNavigate }) {
           <span>Hồ Sơ Tài Khoản</span>
         </button>
 
+        {/* Tab 4: Thông Báo Đẩy Sự Cố */}
+        <button
+          onClick={() => setActiveTab('notifications')}
+          className={`flex items-center space-x-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+            activeTab === 'notifications'
+              ? isDark ? 'bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shadow-lg' : 'bg-cyan-50 text-cyan-700 border border-cyan-200 shadow-sm'
+              : isDark ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-900' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <Bell className="w-4 h-4" />
+          <span>Thông Báo Cảnh Báo</span>
+        </button>
+
         {/* Tab 4: API Cloud (Chỉ cho Tổng phân phối) */}
         {userType === 1 && (
           <button
@@ -206,6 +220,11 @@ export default function Settings({ onNavigate }) {
           </button>
         )}
       </div>
+
+      {/* ================= TAB THÔNG BÁO ĐẨY CẢNH BÁO TỨC THÌ ================= */}
+      {activeTab === 'notifications' && (
+        <PushNotificationCard isDark={isDark} />
+      )}
 
       {/* ================= TAB 1: GIAO DIỆN & THEME CHO APP ================= */}
       {activeTab === 'theme' && (

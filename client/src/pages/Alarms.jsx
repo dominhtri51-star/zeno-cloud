@@ -7,11 +7,16 @@ import {
   Clock,
   MapPin,
   Cpu,
-  ShieldCheck
+  ShieldCheck,
+  Wrench,
+  ChevronDown
 } from 'lucide-react';
 import { monitoringService } from '../services/api';
 import { useTheme } from '../contexts/ThemeContext';
 import { EmptyStateCard, ErrorStateCard } from '../components/ui/StateViews';
+import { diagnoseSolarAlarm } from '../utils/alarmDiagnostics';
+import PushNotificationCard from '../components/PushNotificationCard';
+import { notifyUnseenAlarms } from '../services/notificationService';
 
 export default function Alarms() {
   const { isDark } = useTheme();
@@ -20,6 +25,7 @@ export default function Alarms() {
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('ALL');
   const [resolvingId, setResolvingId] = useState(null);
+  const [openDiagId, setOpenDiagId] = useState(null);
 
   useEffect(() => {
     loadAlarms();
@@ -30,7 +36,9 @@ export default function Alarms() {
       setLoading(true);
       setError('');
       const res = await monitoringService.getAlarms();
-      setAlarms(res.alarms || []);
+      const list = res.alarms || [];
+      setAlarms(list);
+      notifyUnseenAlarms(list).catch(() => {});
     } catch (e) {
       setError(e.message || 'Không thể tải danh sách cảnh báo lúc này.');
     } finally {
@@ -101,6 +109,9 @@ export default function Alarms() {
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
       </div>
+
+      {/* Thanh bật nhanh & kiểm thử Push Notification */}
+      <PushNotificationCard isDark={isDark} compact />
 
       {/* Filter Tabs — vuốt ngang mượt trên iPhone màn hình nhỏ */}
       <div
@@ -258,7 +269,47 @@ export default function Alarms() {
                       <span className="flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5 shrink-0" /> {a.time}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => setOpenDiagId(openDiagId === a.alarmId ? null : a.alarmId)}
+                        className={`inline-flex items-center gap-1 font-bold px-2 py-0.5 rounded-lg border transition cursor-pointer ${
+                          isDark
+                            ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20'
+                            : 'border-cyan-300 bg-cyan-50 text-cyan-700 hover:bg-cyan-100'
+                        }`}
+                      >
+                        <Wrench className="w-3 h-3" />
+                        <span>Hướng dẫn xử lý</span>
+                        <ChevronDown className={`w-3 h-3 transition-transform ${openDiagId === a.alarmId ? 'rotate-180' : ''}`} />
+                      </button>
                     </div>
+
+                    {openDiagId === a.alarmId && (() => {
+                      const diag = diagnoseSolarAlarm(a);
+                      return (
+                        <div
+                          className={`mt-3 p-3.5 rounded-xl border text-xs space-y-2 animate-fade-in ${
+                            isDark
+                              ? 'bg-slate-950/80 border-cyan-500/30 text-slate-200'
+                              : 'bg-white border-cyan-200 text-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-extrabold text-cyan-500 dark:text-cyan-400">
+                              Chẩn đoán nhanh: {diag.category}
+                            </span>
+                          </div>
+                          <p className={isDark ? 'text-slate-300' : 'text-slate-600'}>
+                            <b>Nguyên nhân thường gặp:</b> {diag.cause}
+                          </p>
+                          <ul className="list-disc pl-4 space-y-1">
+                            {diag.steps.map((st, idx) => (
+                              <li key={idx}>{st}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 

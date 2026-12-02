@@ -13,6 +13,7 @@ import { EmptyStateCard } from '../components/ui/StateViews';
 
 const StationSettingsModal = lazy(() => import('../components/StationSettingsModal'));
 const InverterSettingsModal = lazy(() => import('../components/InverterSettingsModal'));
+const EvnTariffModal = lazy(() => import('../components/EvnTariffModal'));
 
 export default function Dashboard({ initialStationId, initialDeviceId, initialFleetConfig, onNavigate }) {
   const { user } = useAuth();
@@ -20,6 +21,7 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
   const isAppActive = useAppActive();
   const [isProjectSettingsOpen, setIsProjectSettingsOpen] = useState(false);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
+  const [isEvnModalOpen, setIsEvnModalOpen] = useState(false);
   const [fleetConfig, setFleetConfig] = useState(initialFleetConfig || null);
   // Danh sách máy THẬT trong cụm (SN hoặc deviceId) — dùng để đọc và cộng số liệu từng máy
   const fleetIds = fleetConfig?.isFleet
@@ -1035,14 +1037,20 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
 
           {/* 6 CHỈ SỐ NĂNG LƯỢNG (PV, Tiêu thụ, Sạc pin, Xả pin, Bán điện, Mua điện) */}
           <div className={`${isDark ? 'bg-[#0b101e] border-slate-800/90' : 'bg-white border-slate-200 shadow-md'} border rounded-2xl p-5 shadow-xl relative overflow-hidden space-y-4 transition-colors duration-300`}>
-            <div className={`flex items-center justify-between border-b ${isDark ? 'border-slate-800/80' : 'border-slate-200'} pb-3`}>
+            <div className={`flex items-center justify-between gap-2 flex-wrap border-b ${isDark ? 'border-slate-800/80' : 'border-slate-200'} pb-3`}>
               <span className={`text-xs font-extrabold ${isDark ? 'text-white' : 'text-slate-900'} uppercase tracking-wider flex items-center gap-2`}>
                 <Activity className="w-4 h-4 text-cyan-500" />
                 Sản Lượng & Tiêu Thụ Năng Lượng
               </span>
-              <span className="text-[11px] font-mono text-emerald-500 font-bold">
-                Tiết kiệm: ~{estimatedSavings.toLocaleString('vi-VN')} đ
-              </span>
+              <button
+                type="button"
+                onClick={() => setIsEvnModalOpen(true)}
+                className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-500 dark:text-emerald-400 font-extrabold flex items-center gap-1.5 transition cursor-pointer"
+                title="Bấm để mở bảng tính tiền điện bậc thang EVN & hoàn vốn ROI"
+              >
+                <span>Tiết kiệm: ~{estimatedSavings.toLocaleString('vi-VN')} đ</span>
+                <span className="text-[10px] underline">Giá EVN & ROI ›</span>
+              </button>
             </div>
 
             {loadingStats && (
@@ -1426,6 +1434,24 @@ export default function Dashboard({ initialStationId, initialDeviceId, initialFl
             isOpen={isConfigOpen}
             readOnly={!canConfig}
             onClose={() => setIsConfigOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {/* Modal Tính Tiền Điện Bậc Thang EVN & Hoàn Vốn ROI */}
+      {isEvnModalOpen && (
+        <Suspense fallback={null}>
+          <EvnTariffModal
+            isOpen={isEvnModalOpen}
+            onClose={() => setIsEvnModalOpen(false)}
+            isDark={isDark}
+            stationId={currentStationId}
+            stationName={stationTitleLabel}
+            timeScope={timeScope}
+            pvKwh={effectivePvEnergy === '--' ? 0 : Number(effectivePvEnergy)}
+            loadKwh={effectiveLoadEnergy === '--' ? 0 : Number(effectiveLoadEnergy)}
+            buyKwh={effectiveBuyEnergy === '--' ? 0 : Number(effectiveBuyEnergy)}
+            dischargeKwh={effectiveDischargeEnergy === '--' ? 0 : Number(effectiveDischargeEnergy)}
           />
         </Suspense>
       )}

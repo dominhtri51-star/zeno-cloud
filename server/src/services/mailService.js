@@ -1,11 +1,11 @@
 const nodemailer = require('nodemailer');
+const axios = require('axios');
 const crypto = require('crypto');
 
 /**
  * Zeno Solar Instant Transactional Mailer
- * - Ưu tiên gửi qua SMTP tên miền chính thức (contact@sungo.vn - Zoho Pro/Standard đã xác thực SPF + DKIM)
- *   hoặc Gmail App Password, giúp thời gian gửi < 0.6 giây và vào thẳng Hộp thư chính (Primary Inbox).
- * - Duy trì kết nối TLS Pool để không tốn thời gian bắt tay SSL lại cho các lần gửi tiếp theo.
+ * - Ưu tiên 1: Resend HTTPS API (otp@sungo.vn - đã xác thực DKIM + SPF subdomain send.sungo.vn, tốc độ ~0.25s, 100% Primary Inbox)
+ * - Ưu tiên 2: SMTP trực tiếp (Zoho / Gmail App Password) với kết nối TLS Pool giữ sẵn (~0.5s)
  */
 class MailService {
   constructor() {
@@ -14,7 +14,12 @@ class MailService {
     this._resolvedHost = null;
   }
 
+  hasResend() {
+    return Boolean(String(process.env.RESEND_API_KEY || '').trim());
+  }
+
   isConfigured() {
+    if (this.hasResend()) return true;
     const user = String(process.env.SMTP_USER || '').trim();
     const pass = String(process.env.SMTP_PASS || '').trim();
     return Boolean(user && pass);
@@ -136,6 +141,35 @@ class MailService {
   </table>
 </body>
 </html>`;
+
+    if (this.hasResend()) {
+      const apiKey = String(process.env.RESEND_API_KEY || '').trim();
+      const senderName = String(process.env.SMTP_FROM_NAME || 'Zeno Solar - SUNGO').trim();
+      const fromEmail = String(process.env.RESEND_FROM_EMAIL || process.env.SMTP_FROM_EMAIL || 'otp@sungo.vn').trim();
+      const replyTo = String(process.env.SMTP_REPLY_TO || 'contact@sungo.vn').trim();
+      const res = await axios.post(
+        'https://api.resend.com/emails',
+        {
+          from: `${senderName} <${fromEmail}>`,
+          to: [recipient],
+          reply_to: replyTo,
+          subject,
+          text,
+          html,
+          headers: {
+            'X-Auto-Response-Suppress': 'OOF, AutoReply'
+          }
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            'Content-Type': 'application/json'
+          },
+          timeout: 8000
+        }
+      );
+      return { success: true, messageId: res.data?.id || '', host: 'api.resend.com' };
+    }
 
     const { transporter, cfg } = this._getTransporter();
     const domainPart = (cfg.fromEmail.split('@')[1] || 'sungo.vn').trim();
